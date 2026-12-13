@@ -1167,6 +1167,88 @@ async function anonAllowed(req: Request) {
   return true;
 }
 
+/* One DeepSeek call, metered: spend first, refund on no answer, a truncated
+   answer or any throw, a ledger row on success. The `llm` action and
+   paths_dossier both go through here. */
+async function llmText(user: string, prompt: string, tier: string, maxTokens: number, searchId?: Any) {
+  tier = LLM_MODELS[tier] ? tier : "pro";
+  const model = LLM_MODELS[tier];
+  const cost = LLM_COST[tier] ?? LLM_COST.pro;
+  /* Reasoning on the pro tier only, and it has to be conditional rather
+     than always-on. Reasoning tokens come out of the same max_tokens
+     budget as the answer, so a flash batch of twelve jobs plus high
+     effort overruns LLM_TOK_CAP, finish_reason comes back "length", and
+     the refund below throws the whole batch away unscored -- twelve rows
+     at a time, with no ledger row to show for it because the refund
+     happens before logUsage. That is what the bulk search path was
+     quietly losing.
+
+     flash is only ever asked for a score against a fixed rubric, which is
+     the one job reasoning does not help with. pro answers the questions
+     anybody reads, and keeps it. */
+  const think = model === LLM_MODELS.pro;
+  const s = await spend("spend_llm", { p_user: user, p_n: cost });
+  try {
+    const r = await fetch("https://api.deepseek.com/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + secret("DEEPSEEK_API_KEY") },
+      body: JSON.stringify({
+        model,
+        ...(think ? { reasoning_effort: "high", thinking: { type: "enabled" } } : {}),
+        max_tokens: Math.min(maxTokens || LLM_TOK_CAP, LLM_TOK_CAP),
+        messages: [{ role: "user", content: prompt }],
+      }),
+    }).catch(() => null);
+    // A truncated or non-JSON 200 rejected here, after the credit was
+    // taken, and the outer handler refunds nothing -- so it fell through to
+    // "Server error" having charged for nothing. Fail soft into the !text
+    // branch below, which refunds.
+    const d = r && r.ok ? await r.json().catch(() => null) : null;
+    const text = (d?.choices?.[0]?.message?.content || "").trim();
+    if (!text) {                       // their call failed, so it shouldn't cost them
+      await refund(user, s, "llm", cost, `${model}: no answer`, searchId);
+      throw new Http(502, "The model didn't answer. No credit was used — try again.");
+    }
+    // Hit the ceiling: the reply is real but cut off mid-token, so its JSON
+    // will not parse and the caller keeps the batch unscored. That is the
+    // same worthless outcome as no answer at all, and it used to be the
+    // expensive one -- 200 OK, credit kept, nothing scored, and the only
+    // trace a grabJSON throw in the browser. Refund it and say so.
+    if (d?.choices?.[0]?.finish_reason === "length") {
+      await refund(user, s, "llm", cost, `${model}: truncated at ${LLM_TOK_CAP} tokens`, searchId);
+      throw new Http(502, `The model ran past its ${LLM_TOK_CAP}-token ceiling and the answer was cut off. No credit was used — try again, or score fewer jobs at once.`);
+    }
+    // DeepSeek reports cached prompt tokens separately; they're what a stable prompt start saves.
+    const u = d.usage || {}, cached = u.prompt_cache_hit_tokens || 0, tin = u.prompt_tokens || 0, tout = u.completion_tokens || 0;
+    // No price for a model is a gap in the table above, not a reason to fail
+    // a call the user already paid a credit for: record the tokens with a
+    // null ₹ so the hole is visible in the ledger instead of being filled
+    // with another model's rate.
+    const px = DEEPSEEK_USD_PER_M[model];
+    // source stays "deepseek" so source_yield keeps one row for it rather
+    // than one per tier; which model ran goes in note, which is otherwise
+    // only written on error rows and is free here. A real `model` column
+    // would be cleaner, but adding one means logUsage inserts a column a
+    // not-yet-migrated database does not have -- and logUsage swallows its
+    // own errors, so the ledger would stop recording llm calls silently.
+    await logUsage([{ user_id: user, search_id: /^[0-9a-f-]{36}$/i.test(String(searchId)) ? searchId : null,
+      kind: "llm", source: "deepseek", units: 1, tokens_in: tin, tokens_cached: cached, tokens_out: tout, note: model,
+      cost_inr: px ? inr(((tin - cached) * px.in + cached * px.in_cached + tout * px.out) / 1e6) : null }]);
+    // The model goes back to the caller so a scored row can say which one
+    // produced it. Nothing could before: usage_events.note had the model,
+    // public.jobs had the score, and no column joined them -- so "is pro
+    // worth 4.9x flash" was unanswerable from the data we were collecting.
+    return { text, model, s };
+  } catch (e) {
+    // Anything that throws after the credit was taken has to put it back.
+    // The outer handler collapses a non-Http error into "Server error" and
+    // refunds nothing, so an unexpected failure here used to be charged
+    // for silently. The Http paths above refund themselves, so they are
+    // deliberately left alone.
+    if (!(e instanceof Http)) await refund(user, s, "llm", cost, `${model}: ${String((e as Error)?.message || e).slice(0, 120)}`, searchId);
+    throw e;
+  }
+}
 async function handle(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
@@ -1327,83 +1409,8 @@ async function handle(req: Request): Promise<Response> {
       case "llm": {
         const prompt = String(b.prompt || "");
         if (!prompt || prompt.length > 200_000) throw new Http(400, "bad prompt");
-        const tier = LLM_MODELS[String(b.tier || "pro")] ? String(b.tier || "pro") : "pro";
-        const model = LLM_MODELS[tier];
-        const cost = LLM_COST[tier] ?? LLM_COST.pro;
-        /* Reasoning on the pro tier only, and it has to be conditional rather
-           than always-on. Reasoning tokens come out of the same max_tokens
-           budget as the answer, so a flash batch of twelve jobs plus high
-           effort overruns LLM_TOK_CAP, finish_reason comes back "length", and
-           the refund below throws the whole batch away unscored -- twelve rows
-           at a time, with no ledger row to show for it because the refund
-           happens before logUsage. That is what the bulk search path was
-           quietly losing.
-
-           flash is only ever asked for a score against a fixed rubric, which is
-           the one job reasoning does not help with. pro answers the questions
-           anybody reads, and keeps it. */
-        const think = model === LLM_MODELS.pro;
-        const s = await spend("spend_llm", { p_user: user, p_n: cost });
-        try {
-          const r = await fetch("https://api.deepseek.com/chat/completions", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: "Bearer " + secret("DEEPSEEK_API_KEY") },
-            body: JSON.stringify({
-              model,
-              ...(think ? { reasoning_effort: "high", thinking: { type: "enabled" } } : {}),
-              max_tokens: Math.min(Number(b.max_tokens) || LLM_TOK_CAP, LLM_TOK_CAP),
-              messages: [{ role: "user", content: prompt }],
-            }),
-          }).catch(() => null);
-          // A truncated or non-JSON 200 rejected here, after the credit was
-          // taken, and the outer handler refunds nothing -- so it fell through to
-          // "Server error" having charged for nothing. Fail soft into the !text
-          // branch below, which refunds.
-          const d = r && r.ok ? await r.json().catch(() => null) : null;
-          const text = (d?.choices?.[0]?.message?.content || "").trim();
-          if (!text) {                       // their call failed, so it shouldn't cost them
-            await refund(user, s, "llm", cost, `${model}: no answer`, b.search_id);
-            throw new Http(502, "The model didn't answer. No credit was used — try again.");
-          }
-          // Hit the ceiling: the reply is real but cut off mid-token, so its JSON
-          // will not parse and the caller keeps the batch unscored. That is the
-          // same worthless outcome as no answer at all, and it used to be the
-          // expensive one -- 200 OK, credit kept, nothing scored, and the only
-          // trace a grabJSON throw in the browser. Refund it and say so.
-          if (d?.choices?.[0]?.finish_reason === "length") {
-            await refund(user, s, "llm", cost, `${model}: truncated at ${LLM_TOK_CAP} tokens`, b.search_id);
-            throw new Http(502, `The model ran past its ${LLM_TOK_CAP}-token ceiling and the answer was cut off. No credit was used — try again, or score fewer jobs at once.`);
-          }
-          // DeepSeek reports cached prompt tokens separately; they're what a stable prompt start saves.
-          const u = d.usage || {}, cached = u.prompt_cache_hit_tokens || 0, tin = u.prompt_tokens || 0, tout = u.completion_tokens || 0;
-          // No price for a model is a gap in the table above, not a reason to fail
-          // a call the user already paid a credit for: record the tokens with a
-          // null ₹ so the hole is visible in the ledger instead of being filled
-          // with another model's rate.
-          const px = DEEPSEEK_USD_PER_M[model];
-          // source stays "deepseek" so source_yield keeps one row for it rather
-          // than one per tier; which model ran goes in note, which is otherwise
-          // only written on error rows and is free here. A real `model` column
-          // would be cleaner, but adding one means logUsage inserts a column a
-          // not-yet-migrated database does not have -- and logUsage swallows its
-          // own errors, so the ledger would stop recording llm calls silently.
-          await logUsage([{ user_id: user, search_id: /^[0-9a-f-]{36}$/i.test(String(b.search_id)) ? b.search_id : null,
-            kind: "llm", source: "deepseek", units: 1, tokens_in: tin, tokens_cached: cached, tokens_out: tout, note: model,
-            cost_inr: px ? inr(((tin - cached) * px.in + cached * px.in_cached + tout * px.out) / 1e6) : null }]);
-          // The model goes back to the caller so a scored row can say which one
-          // produced it. Nothing could before: usage_events.note had the model,
-          // public.jobs had the score, and no column joined them -- so "is pro
-          // worth 4.9x flash" was unanswerable from the data we were collecting.
-          return json({ text, model, ...wallet(s) });
-        } catch (e) {
-          // Anything that throws after the credit was taken has to put it back.
-          // The outer handler collapses a non-Http error into "Server error" and
-          // refunds nothing, so an unexpected failure here used to be charged
-          // for silently. The Http paths above refund themselves, so they are
-          // deliberately left alone.
-          if (!(e instanceof Http)) await refund(user, s, "llm", cost, `${model}: ${String((e as Error)?.message || e).slice(0, 120)}`, b.search_id);
-          throw e;
-        }
+        const { text, model, s } = await llmText(user, prompt, String(b.tier || "pro"), Number(b.max_tokens), b.search_id);
+        return json({ text, model, ...wallet(s) });
       }
 
       // One job judged by TypeSafe's System One (Jev): confidence (how much of
