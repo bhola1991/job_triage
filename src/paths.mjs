@@ -82,7 +82,10 @@ export function linkStrength(link, now = Date.now()) {
   return Math.min(1, Math.max(FLOOR, Number.isFinite(base) ? base : FLOOR));
 }
 
-const stepState = (link, now) => (link.state === 'warm' || link.state === 'weak') ? link.state
+// A link row exists only for a real tie and has no state column: its state is
+// its strength (warm >= 0.6, else weak). 'missing' is the absence of a link
+// (path_step.link_id null). A state passed in by a caller is honoured as given.
+const stepState = (link, now) => ['missing', 'weak', 'warm'].includes(link.state) ? link.state
   : linkStrength(link, now) >= 0.6 ? 'warm' : 'weak';
 
 /* ── Paths ────────────────────────────────────────────────────────────────── */

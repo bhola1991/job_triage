@@ -41,6 +41,8 @@ create table if not exists public.link (
   from_person  uuid not null references public.person(id) on delete cascade,
   to_person    uuid not null references public.person(id) on delete cascade,
   kind         text not null,           -- linkedin | google | reached | ...
+  -- No state column: a link exists only for a real tie, and its state is read
+  -- off strength (warm >= 0.6, else weak). 'missing' = no link at all.
   strength     real check (strength > 0 and strength <= 1),  -- base; linkStrength() decays it, never to 0
   last_contact timestamptz,
   unique (seeker_id, from_person, to_person)
@@ -70,7 +72,7 @@ create table if not exists public.lead (
 create table if not exists public.path_step (
   lead_id  uuid not null references public.lead(id) on delete cascade,
   position int  not null check (position >= 0),
-  link_id  uuid references public.link(id) on delete set null,
+  link_id  uuid references public.link(id) on delete set null,   -- null <=> state 'missing'
   state    text not null check (state in ('missing','weak','warm')),
   primary key (lead_id, position)
 );
@@ -153,7 +155,8 @@ create policy "own rows" on public.lead for all to authenticated
 drop policy if exists "own rows" on public.path_step;
 create policy "own rows" on public.path_step for all to authenticated
   using (exists (select 1 from public.lead l where l.id = lead_id and l.seeker_id = auth.uid()))
-  with check (exists (select 1 from public.lead l where l.id = lead_id and l.seeker_id = auth.uid()));
+  with check (exists (select 1 from public.lead l where l.id = lead_id and l.seeker_id = auth.uid())
+    and (link_id is null or exists (select 1 from public.link k where k.id = link_id and k.seeker_id = auth.uid())));
 
 drop policy if exists "own rows" on public.task;
 create policy "own rows" on public.task for all to authenticated
@@ -163,7 +166,8 @@ create policy "own rows" on public.task for all to authenticated
 drop policy if exists "own rows" on public.message;
 create policy "own rows" on public.message for all to authenticated
   using (exists (select 1 from public.task t join public.lead l on l.id = t.lead_id where t.id = task_id and l.seeker_id = auth.uid()))
-  with check (exists (select 1 from public.task t join public.lead l on l.id = t.lead_id where t.id = task_id and l.seeker_id = auth.uid()));
+  with check (exists (select 1 from public.task t join public.lead l on l.id = t.lead_id where t.id = task_id and l.seeker_id = auth.uid())
+    and (to_person_id is null or exists (select 1 from public.person p where p.id = to_person_id and p.seeker_id = auth.uid())));
 
 drop policy if exists "own rows" on public.log_entry;
 create policy "own rows" on public.log_entry for all to authenticated
