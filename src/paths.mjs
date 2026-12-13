@@ -104,12 +104,16 @@ export function findPaths({ seekerPersonId, links = [], affiliations = [], needs
     if (!orgsOf.has(p)) orgsOf.set(p, new Set());
     orgsOf.get(p).add(get(a, 'org_id', 'orgId'));
   }
+  // Needs by org and by owner, so each reached person costs a lookup, not a scan.
+  const byOrg = new Map(), byOwner = new Map();
+  const push = (m, k, n) => { if (k == null) return; if (!m.has(k)) m.set(k, []); m.get(k).push(n); };
+  for (const n of needs) { push(byOrg, get(n, 'org_id', 'orgId'), n); push(byOwner, get(n, 'owner_person_id', 'ownerPersonId'), n); }
   const best = new Map();   // needId -> path
   const reach = (person, chain) => {
+    const hit = new Set([...(byOwner.get(person) || []), ...[...(orgsOf.get(person) || [])].flatMap(o => byOrg.get(o) || [])]);
+    if (!hit.size) return;
     const strength = chain.reduce((x, l) => x * linkStrength(l, now), 1);
-    for (const n of needs) {
-      const owner = get(n, 'owner_person_id', 'ownerPersonId');
-      if (person !== owner && !orgsOf.get(person)?.has(get(n, 'org_id', 'orgId'))) continue;
+    for (const n of hit) {
       const cur = best.get(n.id);
       if (cur && (cur.strength > strength || (cur.strength === strength && cur.steps.length <= chain.length))) continue;
       best.set(n.id, { needId: n.id, steps: chain.map(l => ({ linkId: l.id, state: stepState(l, now) })), strength, cold: false });
