@@ -100,6 +100,11 @@ if [ -z "$DRY" ]; then
     -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
     -H 'Content-Type: application/json' -d '{}' && echo " companies" \
     || echo "  company signals not rebuilt; yesterday's stay"
+  # Those signals as hiring needs, for paths to people (20261214_01_paths.sql).
+  curl -sS -f -m 120 -X POST "$SUPABASE_URL/rest/v1/rpc/refresh_needs" \
+    -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+    -H 'Content-Type: application/json' -d '{}' && echo " needs" \
+    || echo "  needs not refreshed"
 fi
 
 # ── is the live system actually working? ────────────────────────────────────
