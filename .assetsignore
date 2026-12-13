@@ -34,3 +34,7 @@
 !/privacy.html
 !/contact.html
 !/legal.css
+# src/paths.mjs: the People view imports it (path finding, the Google CSV reader).
+!/src/
+/src/*
+!/src/paths.mjs

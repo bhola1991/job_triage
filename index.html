@@ -7239,6 +7239,7 @@ const IC = {
   chart:'<path d="M4 20h16M7 16v-5M12 16V7M17 16v-8"/>',
   more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.2"/>',
   user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.2 3.6-6.5 8-6.5s8 2.3 8 6.5"/>',
+  people:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-5.6 6.5-5.6s6.5 2 6.5 5.6"/><path d="M15.5 4.8a3.5 3.5 0 0 1 0 6.4M18 14.6c2.2.7 3.5 2.5 3.5 5.4"/>',
   values:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.7A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>'
 };
 const ic = n => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
@@ -7829,6 +7830,114 @@ function doStep(id){
    nobody is moved off To decide once they are there. */
 const READY_MIN = 10;
 const decideReady = p => p.jobs.filter(j=>isOpen(j)&&stOf(j)==='new'&&inDir(j,p)&&isScored(j)&&overBar(j,p.profile)).length;
+/* People (paths to people, 2026-12-14). Ten people to reach, each the next
+   person on the shortest warm chain to a company that is hiring now; the
+   logic is src/paths.mjs, the rows are the edge function's paths_* actions
+   (supabase/migrations/20261214_01_paths.sql). PRODUCT LAW: the seeker writes
+   every message. The app researches and suggests a channel, stores what was
+   sent, and never drafts a word of it. */
+const PEOPLE = { leads:null, sel:null, dossier:{}, draft:{}, busy:'', err:'', repeatOk:false };
+const pathsLib = () => (window.__pathsLib ||= import('./src/paths.mjs'));
+const TASK_WORDS = { engage:'Get noticed first: comment on or share something of theirs before asking anything.',
+  soft_ask:'Ask a small question about the team or the work. No favour yet.',
+  intro_ask:'Ask them to introduce you to the person beyond them.' };
+const CH_WORDS = { email:'Email', linkedin:'LinkedIn', phone:'Phone', in_person:'In person' };
+async function peopleRun(label, fn){
+  PEOPLE.busy=label; PEOPLE.err=''; render();
+  try{ await fn(); }catch(e){ PEOPLE.err=e.message||String(e); }
+  PEOPLE.busy=''; render();
+}
+const peopleLoad = () => peopleRun('Loading your people…', async()=>{ PEOPLE.leads=(await hosted('paths_list',{})).leads||[]; });
+// Contacts go to the server as they were read here: LinkedIn from the connections
+// this browser already holds (parseConnections / importArchive), Google from its CSV.
+const peopleImport = (source, contacts) => peopleRun('Adding your contacts…', async()=>{
+  if(!contacts.length) throw new Error(source==='google' ? 'That file has no contacts in it.' : 'Add your LinkedIn data first (You, or setup).');
+  const r=await hosted('paths_import',{ source, contacts:contacts.slice(0,5000) });
+  PEOPLE.err=`Added ${r.people} people at ${r.orgs} companies. Now find your ten.`;
+});
+// Paths first (server), then fit with the existing scorer, then the ten.
+const peopleFind = () => peopleRun('Finding who can get you in…', async()=>{
+  const p=P(), {candidates}=await hosted('paths_find',{});
+  if(!candidates.length) throw new Error('No company is hiring hard right now that we could find. Try again after tonight’s crawl.');
+  const judged=await judgeMany(candidates.map(c=>({ title:(c.stats&&c.stats.titles||[])[0]||'Open roles', company:c.company,
+    location:((c.stats&&c.stats.cities)||[]).join(', '), description:[c.signal, 'Roles: '+((c.stats&&c.stats.titles)||[]).join('; ')].join('\n') })),
+    candidateOf(p.profile, p.track), exemplarOf(p.profile));
+  const fits=candidates.map((c,k)=>({ need_id:c.need_id, fit:(fitFromJudgment(judged[k])??0)/100 }));
+  PEOPLE.leads=(await hosted('paths_leads',{ fits })).leads||[];
+});
+const leadWho = l => (l.task&&l.task.to) || null;
+function renderPeople(){
+  if(!cloudNow()) return `<p class="hint">Sign in to find people who can get you in.</p>`;
+  if(PEOPLE.leads===null && !PEOPLE.busy) setTimeout(peopleLoad);
+  const head=`<div class="btn-row" style="flex-wrap:wrap;margin-bottom:14px">
+      <button class="btn-go" id="pplFind" ${PEOPLE.busy?'disabled':''}>Find my ten</button>
+      <button class="btn-sm" id="pplLinkedIn" ${PEOPLE.busy?'disabled':''}>Add LinkedIn connections</button>
+      <label class="btn-sm" style="cursor:pointer">Add Google Contacts (.csv)<input type="file" id="pplGoogle" accept=".csv,text/csv" hidden></label>
+    </div>${PEOPLE.busy?`<p class="hint">${esc(PEOPLE.busy)}</p>`:''}${PEOPLE.err?`<p class="hint">${esc(PEOPLE.err)}</p>`:''}`;
+  const l=(PEOPLE.leads||[]).find(x=>x.id===PEOPLE.sel);
+  if(l) return head+peopleDossier(l);
+  const rows=(PEOPLE.leads||[]).map((l,i)=>{ const w=leadWho(l), t=l.task;
+    return rowCard({ acc: !t ? '' : t.status==='sent' ? 'awaiting' : 'go', rank:i+1,
+      title: esc(w ? w.name : `Someone at ${l.company}`),
+      sub: esc([w&&w.title, l.company, l.signal].filter(Boolean).join(' · ')),
+      facts:[['Fit', Math.round((l.fit||0)*100)], ['Path', l.cold?'cold':Math.round((l.path_strength||0)*100)]],
+      acts:`<button class="btn-sm" data-pplopen="${esc(l.id)}">${t&&t.status==='sent'?'Log what happened':'Open'}</button>` }); }).join('');
+  return head+(rows ? sectOf('', 'Ten people', 'The next person on the warmest path to a company hiring now, ranked by fit times how warm the path is.', PEOPLE.leads.length, rows)
+    : PEOPLE.leads ? `<p class="hint">No people yet. Add your contacts, then Find my ten.</p>` : '');
+}
+function peopleDossier(l){
+  const w=leadWho(l), t=l.task, d=PEOPLE.dossier[l.id], st=l.stats||{};
+  const hops=l.steps.map(s=>`${esc(s.person?s.person.name:'someone not yet known')} <span class="hint" style="margin:0">(${s.state})</span>`).join(' → ');
+  const research = d ? `<p>${esc(d.company)}</p><p>${esc(d.person)}</p><p>${esc(d.ties)}</p>
+      <p><b>Suggested channel: ${esc(CH_WORDS[d.channel]||d.channel)}.</b> ${esc(d.channel_reason)}</p>`
+    : `<button class="btn-sm" id="pplResearch" ${PEOPLE.busy?'disabled':''}>Research this (1 credit)</button>`;
+  const mail = w && w.emails && w.emails[0];
+  const write = !t ? `<p class="hint">Every step on this path is warm. Nothing to do here.</p>`
+    : t.status==='sent' ? `<h3>What happened?</h3>
+      <textarea id="pplTldr" rows="3" style="width:100%" placeholder="One or two lines, in your words."></textarea>
+      <div class="btn-row"><select id="pplOutcome"><option value="replied">They replied</option><option value="no_reply">No reply yet</option><option value="not_now">Not now</option></select>
+      <button class="btn-go" id="pplLog">Save</button></div>`
+    : `<h3>Your message${w?` to ${esc(w.name)}`:''}</h3>
+      <p class="hint">${esc(TASK_WORDS[t.kind]||'')} You write it; the app never does.</p>
+      <textarea id="pplBody" rows="7" style="width:100%">${esc(PEOPLE.draft[l.id]||'')}</textarea>
+      <p class="hint" id="pplRepeat" hidden>You have sent ${esc(w?w.name:'them')} these same words before. Save again anyway?</p>
+      <div class="btn-row"><button class="btn-sm" id="pplCopy">Copy</button>
+        ${mail?`<button class="btn-sm" id="pplMail">Open in email</button>`:''}
+        <button class="btn-go" id="pplSent">I sent it</button></div>`;
+  return `<div class="btn-row"><button class="btn-sm" id="pplBack">Back to the ten</button></div>
+    <h3 style="margin-top:14px">${esc(w?w.name:`Someone at ${l.company}`)}</h3>
+    <p class="hint">${esc([w&&w.title, l.company].filter(Boolean).join(' at '))}${l.agency?' · a recruitment agency':''}</p>
+    <p class="qco">${esc(l.signal)}${st.open_roles?` · ${st.open_roles} roles open`:''}${(st.titles||[]).length?` · ${esc(st.titles.join(', '))}`:''}</p>
+    <p>Path: you → ${hops}</p>
+    ${research}
+    ${l.messages.length?`<details class="fold"><summary>What you sent before (${l.messages.length})</summary>${l.messages.map(m=>`<p class="hint">${esc(m.sent_at.slice(0,10))}: ${esc(m.body)}</p>`).join('')}</details>`:''}
+    ${write}`;
+}
+function bindPeople(){
+  const on=(id,ev,fn)=>{ const e=$('#'+id); if(e) e[ev]=fn; };
+  document.querySelectorAll('[data-pplopen]').forEach(b=>b.onclick=()=>{ PEOPLE.sel=b.dataset.pplopen; PEOPLE.repeatOk=false; render(); window.scrollTo(0,0); });
+  on('pplBack','onclick',()=>{ PEOPLE.sel=null; render(); });
+  on('pplFind','onclick',peopleFind);
+  on('pplLinkedIn','onclick',()=>peopleImport('linkedin', loadConns().map(c=>({ name:c.n, org:c.c, title:c.p, linkedin:c.u, last_contact:c.m||null }))));
+  on('pplGoogle','onchange',async e=>{ const f=e.target.files[0]; if(!f) return;
+    const {parseGoogleContactsCsv}=await pathsLib(); peopleImport('google', parseGoogleContactsCsv(await f.text())); });
+  const l=(PEOPLE.leads||[]).find(x=>x.id===PEOPLE.sel); if(!l) return;
+  const w=leadWho(l), body=()=>($('#pplBody')||{}).value||'';
+  const put=nl=>{ PEOPLE.leads=PEOPLE.leads.map(x=>x.id===nl.id?nl:x); };
+  on('pplResearch','onclick',()=>peopleRun('Reading up on them…', async()=>{ const r=await hosted('paths_dossier',{ lead_id:l.id }); PEOPLE.dossier[l.id]=r.dossier; put(r.lead); }));
+  on('pplBody','oninput',async()=>{ PEOPLE.draft[l.id]=body(); const {isRepeatMessage}=await pathsLib();
+    const rep=!!w && isRepeatMessage(l.messages, w.id, body()); $('#pplRepeat').hidden=!rep; PEOPLE.repeatOk=false; });
+  on('pplCopy','onclick',()=>{ const t=$('#pplBody'); t.select(); try{ navigator.clipboard.writeText(t.value); }catch(_){ document.execCommand('copy'); } });
+  on('pplMail','onclick',()=>{ location.href=`mailto:${encodeURIComponent(w.emails[0])}?body=${encodeURIComponent(body())}`; });
+  on('pplSent','onclick',()=>{ const text=body().trim(); if(!text) return alert('Write your message first.');
+    const keep=text; peopleRun('Saving…', async()=>{
+      const r=await hosted('paths_message',{ task_id:l.task.id, to_person_id:w?w.id:null, channel:(PEOPLE.dossier[l.id]||{}).channel||l.task.channel, body:keep, confirm_repeat:PEOPLE.repeatOk });
+      if(r.repeat){ PEOPLE.repeatOk=true; throw new Error('You sent them these same words before. Press I sent it again to save it anyway.'); }
+      l.messages.push(r.message); l.task.status='sent'; delete PEOPLE.draft[l.id]; }); });
+  on('pplLog','onclick',()=>{ const tldr=$('#pplTldr').value.trim(); if(!tldr) return alert('A line on what happened, first.');
+    const outcome=$('#pplOutcome').value; peopleRun('Saving…', async()=>{ put((await hosted('paths_log',{ task_id:l.task.id, tldr, outcome })).lead); }); });
+}
+
 function renderYou(){
   const p=P(), prof=p.profile, av=AVATARS.some(a=>a[0]===prof.avatar) ? prof.avatar : 'watch';
   const tracks=prof.tracks||[];
@@ -8087,6 +8196,7 @@ function renderApp(){
     <button id="viewCompanies" hidden></button>
     ${[['unapplied','viewDecide','list','To decide',`${unappliedCount} waiting · ${doneToday} of ${DAY_FLOOR} sent today`],
        ['applied','viewApplied','send','Applied',`${appliedCount} in play`],
+       ['people','viewPeople','people','People','ten people who can get you in'],
        ['you','viewYou','user','You','profile, CVs, analytics']].map(([t,id,icn,lab,sub])=>{
       const n = t==='unapplied'?unappliedCount : t==='applied'?appliedCount : 0;
       return `<button class="r-it r-view${TAB===t?' on':''}" id="${id}" data-tab="${t}" title="${lab}">
@@ -8248,12 +8358,13 @@ function renderApp(){
       </div>`;
         const fig = n.art && NEXT_ART[n.art] ? NEXT_ART[n.art]() : '';
         return fig ? `<div class="nextrow">${banner}<div class="next-art${n.art==='clear'?' wide':''}" aria-hidden="true">${fig}</div></div>` : banner; })()}
-      <h2 class="viewh">${TAB==='you'?(YOUSUB==='stats'?'Analytics':'You'):({companies:'Companies',unapplied:'To decide',applied:'Applied',dash:'Dashboard'})[TAB]||''}</h2>
+      <h2 class="viewh">${TAB==='you'?(YOUSUB==='stats'?'Analytics':'You'):({companies:'Companies',unapplied:'To decide',applied:'Applied',dash:'Dashboard',people:'People'})[TAB]||''}</h2>
       ${TAB!=='unapplied' ? '' : `<div class="decide${MAPON?' mapon':''}">
         <div class="dlist"><button class="shutter" id="mapToggle" aria-expanded="${MAPON}" aria-label="${MAPON?'Push the list up to close the map':'Pull the list down to see the map'}">
           <i></i><span>${ic('map')}${MAPON?'Push up to close the map':'Pull down for the map'}</span><small>${MAPON?'or tap here':'or tap here · zoom it to narrow this list'}</small></button>${searching()?waitScene(STOP?'Stopping \u2014 keeping what\u2019s found':'Searching the boards\u2026',SEARCH_TXT,'waitInfo'):''}${renderUnapplied()}</div>
         <div class="dmap">${renderMap()}</div></div>`}
       ${TAB!=='applied'   ? '' : `<div>${renderApplied()}</div>`}
+      ${TAB!=='people'    ? '' : `<div>${renderPeople()}</div>`}
       ${TAB!=='you'       ? '' : `<div>${YOUSUB==='stats' ? renderDash() : renderYou()}</div>
         <button class="youswitch" data-yousub="${YOUSUB==='stats'?'me':'stats'}">${ic(YOUSUB==='stats'?'user':'chart')}<span>${YOUSUB==='stats'?'Back to you':'Analytics'}</span></button>`}
     </div>
@@ -8276,6 +8387,7 @@ function renderApp(){
   document.querySelectorAll('.tab[data-tab], .r-view[data-tab]').forEach(t=>t.onclick=()=>{ if(t.dataset.tab==='you' && TAB!=='you') YOUSUB='me'; TAB=t.dataset.tab; SEL_JOB=null; render(); });
   if($('#viewMap')) $('#viewMap').onclick=()=>{ TAB='unapplied'; SEL_JOB=null; MAPON=true; render(); window.scrollTo(0,0); };
   if(TAB==='unapplied') bindCompanies();
+  if(TAB==='people') bindPeople();
   if($('#viewCompanies')) $('#viewCompanies').onclick=goApproach;
   document.querySelectorAll('[data-ch]').forEach(t=>t.onclick=()=>{ CHFILT=t.dataset.ch; render(); });
   document.querySelectorAll('[data-sort]').forEach(t=>t.onclick=()=>{ SORT=t.dataset.sort; render(); });
@@ -9945,6 +10057,7 @@ function commands(){
     .forEach(v=>list.push({ g:'Go to', label:v[0], run:()=>{ TAB=v[1]; render(); } }));
   list.push({ g:'Go to', label:'Companies and people to approach', run:goApproach });
   list.push({ g:'Go to', label:'You', run:()=>{ TAB='you'; YOUSUB='me'; render(); } });
+  list.push({ g:'Go to', label:'People', run:()=>{ TAB='people'; render(); } });
   list.push({ g:'Go to', label:'Analytics (dashboard)', run:()=>{ TAB='you'; YOUSUB='stats'; render(); } });
   // The map is To decide's layer now; "Map" opens it there.
   list.push({ g:'Go to', label:'Map', run:()=>{ TAB='unapplied'; MAPON=true; SEL_JOB=null; render(); window.scrollTo(0,0); } });
