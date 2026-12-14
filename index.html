@@ -2709,7 +2709,7 @@ async function loadCredits(){
        showCredits(data || {balance:0, free_search:FREE_SEARCH_START, free_tier:true, tester:true}); }catch(e){}
 }
 async function hosted(action, body){
-  const {data,error}=await SB.functions.invoke('api',{body:{action,...body}});
+  const {data,error}=await SB.functions.invoke((window.TRIAGE_CONFIG&&TRIAGE_CONFIG.API_FN)||'api',{body:{action,...body}});
   if(error){
     let msg=error.message;
     try{ msg=(await error.context.json()).error||msg; }catch(e){}
