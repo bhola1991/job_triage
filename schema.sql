@@ -1326,15 +1326,16 @@ declare done_rows int;
 begin
   insert into organisation (company_key)
   select s.company_key from company_stats s
-   where not s.is_agency and (s.new_7d >= burst or s.repeat_titles > 0)
+   where not s.is_agency and (s.new_7d >= burst or s.repeat_titles > 0 or s.open_roles > 0)
   on conflict (company_key) do nothing;
   insert into need (org_id, signal, seen_at)
   select o.id, concat_ws('; ',
            case when s.new_7d >= burst then s.new_7d || ' new roles this week' end,
-           case when s.repeat_titles > 0 then 'posted more than once: ' || array_to_string(s.repeated[1:3], ', ') end),
+           case when s.repeat_titles > 0 then 'posted more than once: ' || array_to_string(s.repeated[1:3], ', ') end,
+           case when s.new_7d < burst and s.repeat_titles = 0 then s.open_roles || ' open role' || case when s.open_roles > 1 then 's' else '' end end),
          now()
   from company_stats s join organisation o on o.company_key = s.company_key
-  where not s.is_agency and (s.new_7d >= burst or s.repeat_titles > 0)
+  where not s.is_agency and (s.new_7d >= burst or s.repeat_titles > 0 or s.open_roles > 0)
   on conflict (org_id) where owner_person_id is null
   do update set signal = excluded.signal, seen_at = excluded.seen_at;
   get diagnostics done_rows = row_count;

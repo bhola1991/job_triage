@@ -2101,7 +2101,10 @@ async function handle(req: Request): Promise<Response> {
         });
         const warm = paths.filter((p) => !p.cold && placeMatch(citiesOf.get(keyOf.get(orgOf(p)) as string), place))
           .sort((x, y) => y.strength - x.strength).slice(0, PATHS_MAX_FITS);
-        const busy = (ok(await me.from("company_stats").select("company_key,cities").eq("is_agency", false).order("new_7d", { ascending: false }).limit(2000)) as Any[])
+        // Place first, over every company: a cap before the filter dropped every small
+        // local employer (0 new this week) behind thousands of busy remote ones.
+        const busy = (await allRows(() => me.from("company_stats").select("company_key,cities").eq("is_agency", false)
+          .order("new_7d", { ascending: false }).order("open_roles", { ascending: false }).order("company_key")))
           .filter((st) => placeMatch(st.cities, place)).slice(0, 300);
         const rank = new Map(busy.map((st, i) => [st.company_key, i]));
         const orgs = new Map(busy.length ? (await allRows(() => me.from("organisation").select("id,company_key").in("company_key", busy.map((st) => st.company_key)).order("id"))).map((o) => [o.id, o.company_key]) : []);
