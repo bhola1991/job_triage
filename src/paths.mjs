@@ -172,3 +172,52 @@ export function placeMatch(cities, place) {
   const names = PLACE_ALIASES.find((a) => a.includes(p)) || [p];
   return (cities || []).some((c) => { const s = String(c).toLowerCase(); return names.some((n) => s.includes(n)); });
 }
+
+/* Web research for one company (2026-12-18). Three Google searches about the
+   company and the work -- never a person's name: the seeker's contacts are
+   their own data and are not searched for. */
+export function researchQueries(company, role, place) {
+  const c = `"${String(company || '').replace(/"/g, '').trim()}"`;
+  const p = String(place || '').trim(), where = /^(anywhere)?$/i.test(p) ? '' : ` ${p}`;
+  return [`${c} careers jobs`, `${c} news funding launch expansion`, `${c} hiring ${String(role || '').trim()}${where}`.replace(/\s+/g, ' ').trim()];
+}
+
+// Sites that answer a fetch with a sign-in wall: read their search snippet, not their page.
+const WALLED = /(^|\.)(linkedin|glassdoor|facebook|instagram|x|twitter|indeed|ambitionbox)\.com$/i;
+const CAREERS = /(lever\.co|greenhouse\.io|ashbyhq\.com|smartrecruiters|workable|recruitee|\/careers|\/jobs)/i;
+/* The pages worth reading: careers pages first, then the rest in search
+   order, one per site, none behind a wall. */
+export function pickPages(results, max = 4) {
+  const seen = new Set(), out = [];
+  const ok = (r) => { try { const h = new URL(r.url).hostname; return /^https?:/.test(r.url) && !WALLED.test(h); } catch { return false; } };
+  const host = (u) => new URL(u).hostname.replace(/^www\./, '');
+  for (const r of [...results.filter((r) => CAREERS.test(r.url || '')), ...results]) {
+    if (out.length >= max || !ok(r) || seen.has(host(r.url))) continue;
+    seen.add(host(r.url)); out.push(r.url);
+  }
+  return out;
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const cap = (v, n) => String(v ?? '').trim().slice(0, n);
+/* What the model said, kept only where it can be traced: a role or a news item
+   whose link is not one we searched or read is dropped, a date that is not a
+   date becomes none, and the contact it picks must be one we gave it. */
+export function cleanResearch(d, { urls, contacts = 0 }) {
+  d = d && typeof d === 'object' ? d : {};
+  const traced = (x) => x && urls.has(String(x.url || ''));
+  const date = (v) => (DATE.test(String(v || '')) ? String(v) : '');
+  const roles = (Array.isArray(d.roles) ? d.roles : []).filter(traced).slice(0, 5)
+    .map((r) => ({ title: cap(r.title, 120), place: cap(r.place, 80), posted: date(r.posted), url: String(r.url), fits_you: r.fits_you === true, why: cap(r.why, 300) }));
+  const news = (Array.isArray(d.news) ? d.news : []).filter(traced).slice(0, 4)
+    .map((n) => ({ fact: cap(n.fact, 300), date: date(n.date), url: String(n.url) })).filter((n) => n.fact);
+  const a = d.approach && typeof d.approach === 'object' ? d.approach : {};
+  const ref = Number.isInteger(a.contact_ref) && a.contact_ref >= 0 && a.contact_ref < contacts ? a.contact_ref : null;
+  return {
+    roles, news,
+    verdict: d.verdict === 'apply' ? 'apply' : 'pitch',
+    why_you: cap(d.why_you, 600), pitch_role: cap(d.pitch_role, 120), pitch_why: cap(d.pitch_why, 600),
+    approach: { contact_ref: ref, ask: ref === null ? 'cold' : ['referral', 'team_question'].includes(a.ask) ? a.ask : 'team_question', why: cap(a.why, 400) },
+    who_to_find: cap(d.who_to_find, 300),
+  };
+}

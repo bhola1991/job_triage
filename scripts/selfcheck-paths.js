@@ -140,6 +140,26 @@ const ago = (d) => new Date(NOW - d * DAY).toISOString();
   ok(P.placeMatch(['Mumbai'], '') === true && P.placeMatch(['Mumbai'], 'Anywhere') === true, 'place: blank or anywhere -> true');
   ok(P.placeMatch(['Remote - India'], 'Remote') === true, 'place: remote roles -> true');
 
+
+  // ---- web research: what is searched, what is read, what is kept
+  const q = P.researchQueries('Pocket "FM"', 'Content Lead', 'Anywhere');
+  ok(q.length === 3 && q.every((x) => x.startsWith('"Pocket FM"')), 'research: three searches, all about the company');
+  ok(!q.some((x) => /Anywhere/.test(x)), 'research: "Anywhere" narrows nothing, so it is not searched for');
+  const pages = P.pickPages([{ url: 'https://www.linkedin.com/company/x' }, { url: 'https://news.example.com/a' },
+    { url: 'https://news.example.com/b' }, { url: 'https://jobs.lever.co/x/1' }, { url: 'javascript:alert(1)' }]);
+  ok(pages[0] === 'https://jobs.lever.co/x/1', 'research: a careers page is read first');
+  ok(!pages.some((u) => /linkedin|javascript/.test(u)) && pages.length === 2, 'research: no walled site, no non-web link, one page per site');
+  const urls = new Set(['https://jobs.lever.co/x/1', 'https://news.example.com/a']);
+  const R = P.cleanResearch({
+    roles: [{ title: 'Content Lead', url: 'https://jobs.lever.co/x/1', posted: '2026-11-11', fits_you: true },
+            { title: 'Made up', url: 'https://invented.example/9', posted: '2026-12-01' }],
+    news: [{ fact: 'Raised money', date: 'last week', url: 'https://news.example.com/a' }],
+    verdict: 'apply', approach: { contact_ref: 7, ask: 'referral' } }, { urls, contacts: 2 });
+  ok(R.roles.length === 1 && R.roles[0].posted === '2026-11-11', 'research: a role with a link we never saw is dropped');
+  ok(R.news[0].date === '', 'research: "last week" is not a date, so none is shown');
+  ok(R.approach.contact_ref === null && R.approach.ask === 'cold', 'research: a contact we did not give it cannot be picked');
+  ok(P.cleanResearch({}, { urls }).verdict === 'pitch', 'research: no verdict means suggest a role to pitch');
+
   console.log(bad ? `${bad} FAILED` : 'ALL PASS');
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

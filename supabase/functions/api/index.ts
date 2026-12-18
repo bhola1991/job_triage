@@ -17,7 +17,7 @@ import { JUDGE_EXEMPLAR_CAP, judge } from "../_shared/judge.ts";
 // unpdf wraps pdf.js for serverless runtimes and has no dependencies of its own.
 import { extractText, getDocumentProxy } from "npm:unpdf@1.8.1";
 // The rules a closing date must pass; the same rules as index.html's, tested side by side.
-import { FLOOR as PATHS_FLOOR, findPaths, isRepeatMessage, linkStrength, nextTask, placeMatch, rankLeads } from "../../../src/paths.mjs";
+import { FLOOR as PATHS_FLOOR, cleanResearch, findPaths, isRepeatMessage, linkStrength, nextTask, pickPages, placeMatch, rankLeads, researchQueries } from "../../../src/paths.mjs";
 import { closedOk as examClosedOk, dateOk as examDateOk, dateWindows as examWindows, daysTo as examDaysTo } from "../_shared/deadline.js";
 
 // Prices are server-side only; the browser sends just the pack id. paise: ₹1 = 100.
@@ -993,6 +993,28 @@ async function ownRun(user: string, id: string) {
   if (!data) throw new Http(404, "run not found");
   return data.dataset_id as string;
 }
+/* One Google run, paid for by the caller's spend s: started, recorded as this
+   user's (ownRun), or refunded if it does not start. */
+async function startGoogle(user: string, s: Spent, cost: number, queries: string[], timeout: number, countryCode = "", perPage = 10) {
+  try {
+    const r = await apify(`/acts/${ACTOR}/runs?timeout=${timeout}`, {
+      method: "POST",
+      body: JSON.stringify({ queries: queries.join("\n"), countryCode, languageCode: "en",
+        maxPagesPerQuery: 1, resultsPerPage: Math.min(perPage, 10), mobileResults: false }),
+    }).catch(() => null);
+    const run = r && r.ok ? await r.json().then((d) => d?.data).catch(() => null) : null;
+    if (!run?.id) {
+      await refund(user, s, "search", cost, "apify: no run started");
+      throw new Http(502, "Search couldn't start. No credits were used.");
+    }
+    await admin.from("apify_runs").insert({ run_id: run.id, user_id: user, dataset_id: run.defaultDatasetId, source: "google" });
+    return run.id as string;
+  } catch (e) {
+    // The Http paths above refund themselves; anything else has to put the credit back here.
+    if (!(e instanceof Http)) await refund(user, s, "search", cost, `apify: ${String((e as Error)?.message || e).slice(0, 110)}`);
+    throw e;
+  }
+}
 const apify = (path: string, init: RequestInit = {}) =>
   fetch(APIFY + path, { ...init, headers: { Authorization: "Bearer " + secret("APIFY_TOKEN"), "Content-Type": "application/json" } });
 
@@ -1331,13 +1353,14 @@ async function hydrateLeads(me: Any, user: string, leads: Any[]) {
     });
     const ts = tasks.filter((t) => t.lead_id === l.id), t = ts.find((x) => x.status !== "done") || null;
     const to = t ? (t.kind === "intro_ask" ? path[t.position - 1] : path[t.position])?.person ?? null : null;
-    return { id: l.id, need_id: l.need_id, fit: l.fit, path_strength: l.path_strength, cold: l.cold,
+    return { id: l.id, need_id: l.need_id, fit: l.fit, path_strength: l.path_strength, cold: l.cold, research: l.research || null,
+      org_id: n.org_id || null, company_key: o.company_key || "",
       company: st?.name || o.company_key || "", agency: o.kind === "agency", signal: n.signal || "", source_url: n.source_url || "", stats: st,
       steps: path, task: t && { ...t, to }, messages: msgs.filter((m) => ts.some((x) => x.id === m.task_id)) };
   });
 }
 async function listLeads(me: Any, user: string) {
-  const leads = await allRows(() => me.from("lead").select("id,need_id,fit,path_strength,cold").eq("seeker_id", user).order("id"));
+  const leads = await allRows(() => me.from("lead").select("id,need_id,fit,path_strength,cold,research").eq("seeker_id", user).order("id"));
   return hydrateLeads(me, user, rankLeads(leads, 10));
 }
 // After the steps of a lead change: its strength, whether it is cold, its next task.
@@ -1851,31 +1874,9 @@ async function handle(req: Request): Promise<Response> {
         // Board search has its own action (board_search) and the free uses; this is
         // the HR finder and careers-page lookup, which always pay.
         const s = await spend("spend_search", { p_user: user, p_n: cost, p_board: false });
-        try {
-          const timeout = Math.min(Math.max(Number(b.timeout) || 300, 60), 660);
-          const r = await apify(`/acts/${ACTOR}/runs?timeout=${timeout}`, {
-            method: "POST",
-            body: JSON.stringify({
-              queries: queries.join("\n"), countryCode: String(p.countryCode || ""), languageCode: "en",
-              maxPagesPerQuery: 1, resultsPerPage: Math.min(Number(p.resultsPerPage) || 10, 10), mobileResults: false,
-            }),
-          }).catch(() => null);
-          const run = r && r.ok ? await r.json().then((d) => d?.data).catch(() => null) : null;
-          if (!run?.id) {
-            await refund(user, s, "search", cost, "apify: no run started");
-            throw new Http(502, "Search couldn't start. No credits were used.");
-          }
-          await admin.from("apify_runs").insert({ run_id: run.id, user_id: user, dataset_id: run.defaultDatasetId, source: "google" });
-          return json({ id: run.id, ...wallet(s) });
-        } catch (e) {
-          // Anything that throws after the credit was taken has to put it back.
-          // The outer handler collapses a non-Http error into "Server error" and
-          // refunds nothing, so an unexpected failure here used to be charged
-          // for silently. The Http paths above refund themselves, so they are
-          // deliberately left alone.
-          if (!(e instanceof Http)) await refund(user, s, "search", cost, `apify: ${String((e as Error)?.message || e).slice(0, 110)}`);
-          throw e;
-        }
+        const timeout = Math.min(Math.max(Number(b.timeout) || 300, 60), 660);
+        const id = await startGoogle(user, s, cost, queries, timeout, String(p.countryCode || ""), Number(p.resultsPerPage) || 10);
+        return json({ id, ...wallet(s) });
       }
 
       /* The text of one official page, so a deadline can be read off the page
@@ -2144,31 +2145,79 @@ async function handle(req: Request): Promise<Response> {
         return json({ leads, contacts: { google, linkedin } });
       }
 
-      // Research for one lead: what the company is hiring for and why now, who
-      // the person is relative to it, and a channel. A metered flash call.
+      /* Web research, step 2 of 2: what the searches found, the best pages read,
+         our own postings for the company and the people the seeker knows there,
+         turned into why them (dated, linked), why you (a role that fits, or one
+         to pitch) and an approach. One pro call; cleanResearch keeps only what
+         traces to a link we saw. Saved on the lead, so reopening is free. If this
+         step fails, the searches stay paid and can be read again with the same run. */
       case "paths_dossier": {
-        const row = ok(await me.from("lead").select("id,need_id,fit,path_strength,cold").eq("id", String(b.lead_id || "")).maybeSingle());
+        const row = ok(await me.from("lead").select("id,need_id,fit,path_strength,cold,research").eq("id", String(b.lead_id || "")).maybeSingle());
         if (!row) throw new Http(404, "lead not found");
         const [lead] = await hydrateLeads(me, user, [row]);
-        const to = lead.task?.to;
-        // Facts only, and no names: the model needs the role, not the person.
-        const facts = { company: lead.company, agency: lead.agency, hiring: lead.signal, stats: lead.stats,
-          contact: to ? { title: to.title || "unknown", has_email: !!to.emails.length, has_linkedin: !!to.linkedin } : null,
-          task: lead.task?.kind || null, hops: lead.steps.map((s: Any) => ({ state: s.state, title: s.person?.title || null })) };
-        const prompt = `You prepare research notes for a job seeker about one company and one contact.
+        const ds = await ownRun(user, String(b.run_id || ""));          // the searches step 1 paid for, and only this user's
+        const cut = (v: unknown, n: number) => String(v ?? "").slice(0, n);
+        // What Google returned for the three searches: title, link, snippet, date.
+        const r = await apify(`/datasets/${encodeURIComponent(ds)}/items?clean=true&format=json`);
+        const serp = ((r.ok ? await r.json() : []) as Any[]).flatMap((it) => it?.organicResults || [])
+          .map((x: Any) => ({ title: cut(x.title, 160), url: String(x.url || ""), snippet: cut(x.description, 300), date: cut(x.date, 10) }))
+          .filter((x: Any) => safeUrl(x.url)).slice(0, 30);
+        // The pages worth reading, read in parallel; a page that will not load is left out.
+        const pages = (await Promise.all(pickPages(serp, 4).map((u: string) => pageText(u).catch(() => null))))
+          .filter(Boolean).map((pg: Any) => ({ url: pg.url, text: pg.text.slice(0, 5000) }));
+        // Our own postings for the company, with their dates and links: listed as they are.
+        const postings = lead.company_key
+          ? (ok(await me.rpc("company_postings", { p_key: lead.company_key, p_limit: 5 })) as Any[]).filter((x) => x.url) : [];
+        // Everyone the seeker knows there. Their names stay here: the model gets roles only.
+        const affs = lead.org_id ? ok(await me.from("affiliation").select("person_id,role").eq("org_id", lead.org_id)) as Any[] : [];
+        const ppl = affs.length ? ok(await me.from("person").select("id,name,handles").eq("seeker_id", user).in("id", affs.map((a) => a.person_id))) as Any[] : [];
+        const ties = ppl.length ? ok(await me.from("link").select("to_person,kind,last_contact").eq("seeker_id", user).eq("from_person", user).in("to_person", ppl.map((x) => x.id))) as Any[] : [];
+        const contacts = ppl.slice(0, 12).map((x) => { const t = ties.find((k) => k.to_person === x.id);
+          return { id: x.id, name: x.name, title: x.handles?.title || "", source: t?.kind || "", last_contact: t?.last_contact ? String(t.last_contact).slice(0, 10) : "",
+            linkedin: x.handles?.linkedin || "", email: (x.handles?.emails || [])[0] || "" }; });
+        const place = cut(b.place, 80), cv = cut(b.cv, 6000);
+        const facts = {
+          company: lead.company, agency: lead.agency, seeker_place: place || "anywhere", today: new Date().toISOString().slice(0, 10),
+          our_postings: postings, search_results: serp, pages,
+          contacts: contacts.map((c, k) => ({ ref: k, title: c.title || "unknown", wrote_last: c.last_contact || "never", has_email: !!c.email, has_linkedin: !!c.linkedin })),
+        };
+        const prompt = `You research one company for a job seeker, from what was found on the web and in our job data, and say why they should approach it and how.
 
-RULE: return research only. Do NOT write, draft, outline or suggest any message, opener, greeting, subject line, template, example wording, or sentence the seeker could send or adapt. The seeker writes every message in their own voice. If you are tempted to suggest wording, leave it out.
+RULE: return research only. Do NOT write, draft, outline or suggest any message, opener, greeting, subject line, template, example wording, or sentence the seeker could send or adapt. The seeker writes every message in their own voice.
 
-Use only the facts below; do not invent facts. Write plain sentences to the seeker: never name a field, a key or a null, and leave out what the facts do not say. Reply with JSON only:
-{"company":"2-4 sentences: what this company appears to be hiring for and why now","person":"1-2 sentences: who the contact is relative to this hiring, or 'unknown'","ties":"1 sentence: how the seeker is connected (the hops), or 'no shared ties yet'","channel":"one of ${PATHS_CHANNELS.join("|")}","channel_reason":"one sentence on why that channel"}
+Use only the facts below and the seeker's CV; never invent a role, a date, a link or a fact. Every role and news item must carry a url copied exactly from our_postings, search_results or pages. Dates are YYYY-MM-DD and only when the source states one; otherwise "". Write plain sentences to the seeker in the second person ("you"): never name a field, a key or a null, and leave out what the sources do not say.
+
+Decide: if an open role fits the seeker's CV and place, verdict "apply" and say why, quoting the posting. If none fits (wrong function, wrong place, none open), verdict "pitch": name the role they could pitch, justified by what the sources show the company doing (a launch, a market, a team they keep hiring for) set against the CV.
+For the approach, pick the contact (by ref) closest to that role: "referral" if they are in the same function as an open role that fits, otherwise "team_question". If there are no contacts, ask is "cold" and who_to_find names the role and level of the person to look for (a role, never a name).
+
+Reply with JSON only:
+{"roles":[{"title":"","place":"","posted":"","url":"","fits_you":true,"why":"one line"}],"news":[{"fact":"one line","date":"","url":""}],"verdict":"apply|pitch","why_you":"2-3 sentences","pitch_role":"","pitch_why":"2-3 sentences","approach":{"contact_ref":0,"ask":"referral|team_question|cold","why":"1-2 sentences, including the channel"},"who_to_find":""}
+
+Seeker's CV:
+${cv || "(not given)"}
 
 Facts: ${JSON.stringify(facts)}`;
-        const { text, s } = await llmText(user, prompt, "flash", 2000)   // 800 ran out on a real dossier (2026-12-18), refunded but failed;
+        const { text, s } = await llmText(user, prompt, "pro", 8000);
         let d: Any = {};
-        try { d = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); } catch { /* fall through to the deterministic parts */ }
-        const s2 = (v: unknown) => String(v ?? "").slice(0, 800);
-        const channel = PATHS_CHANNELS.includes(d.channel) ? d.channel : (to?.emails?.length ? "email" : lead.task?.channel || "linkedin");
-        return json({ lead, dossier: { company: s2(d.company), person: s2(d.person), ties: s2(d.ties), channel, channel_reason: s2(d.channel_reason) }, ...wallet(s) });
+        try { d = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); } catch { /* cleanResearch keeps what can be traced */ }
+        const urls = new Set<string>([...postings.map((x) => x.url), ...serp.map((x: Any) => x.url), ...pages.map((x: Any) => x.url)]);
+        const research = { at: facts.today, place, postings: postings.map((x) => ({ title: x.title, place: x.location || "", posted: x.posted || "", url: x.url })),
+          contacts, ...cleanResearch(d, { urls, contacts: contacts.length }) };
+        ok(await me.from("lead").update({ research }).eq("id", lead.id));
+        return json({ lead: { ...lead, research }, ...wallet(s) });
+      }
+
+      /* Web research, step 1 of 2: three Google searches about the company and
+         the work (researchQueries; never a person's name), paid for here. The
+         app polls apify_status, then calls paths_dossier with the run id. */
+      case "paths_research_start": {
+        const row = ok(await me.from("lead").select("id,need_id,fit,path_strength,cold,research").eq("id", String(b.lead_id || "")).maybeSingle());
+        if (!row) throw new Http(404, "lead not found");
+        const [lead] = await hydrateLeads(me, user, [row]);
+        const queries = researchQueries(lead.company, String(b.role || "").slice(0, 80), String(b.place || "").slice(0, 80));
+        const cost = COST.apifyQuery * queries.length;
+        const s = await spend("spend_search", { p_user: user, p_n: cost, p_board: false });
+        return json({ id: await startGoogle(user, s, cost, queries, 300), ...wallet(s) });   // ~75 s a query on Apify (2026-12-18)
       }
 
       // A message the seeker wrote and sent themselves. Stored, never generated.
@@ -2216,7 +2265,7 @@ Facts: ${JSON.stringify(facts)}`;
         if (step) ok(await me.from("path_step").update({ state: replied ? "warm" : "weak", link_id: linkId }).eq("lead_id", task.lead_id).eq("position", task.position));
         ok(await me.from("task").update({ status: "done" }).eq("id", task.id));
         await settleLead(me, task.lead_id);
-        const row = ok(await me.from("lead").select("id,need_id,fit,path_strength,cold").eq("id", task.lead_id).single());
+        const row = ok(await me.from("lead").select("id,need_id,fit,path_strength,cold,research").eq("id", task.lead_id).single());
         return json({ lead: (await hydrateLeads(me, user, [row]))[0] });
       }
     }

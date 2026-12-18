@@ -606,6 +606,7 @@
 .st-note{ background:var(--st-ink); color:var(--st-pap); border-radius:12px; padding:10px 14px; font-weight:600; }
 .st-tile{ display:flex; flex-direction:column; gap:8px; text-align:left; font:inherit; color:var(--st-txt);
   border:3px solid var(--st-ink); border-radius:18px; padding:16px; box-shadow:5px 5px 0 var(--st-ink); background:#fff; }
+.st-list{ margin:0; padding-left:18px; } .st-list li{ margin:4px 0; } .st-list a{ color:inherit; font-weight:600; }
 button.st-tile{ cursor:pointer; } button.st-tile:hover{ transform:translate(-1px,-1px); box-shadow:6px 6px 0 var(--st-ink); }
 .st-w{ background:#fff; } .st-g{ background:var(--st-grn); } .st-y{ background:var(--st-yel); } .st-r{ background:var(--st-red); }
 .st-ink{ background:var(--st-ink); } .st-ink,.st-ink p{ color:var(--st-pap); }
@@ -2134,12 +2135,50 @@ function waitScene(head, sub, id, pal){
    (supabase/migrations/20261214_01_paths.sql). PRODUCT LAW: the seeker writes
    every message. The app researches and suggests a channel, stores what was
    sent, and never drafts a word of it. */
-const PEOPLE = { leads:null, sel:null, dossier:{}, draft:{}, busy:'', err:'', repeatOk:false };
+const PEOPLE = { leads:null, sel:null, run:{}, draft:{}, busy:'', err:'', repeatOk:false };
 const pathsLib = () => (window.__pathsLib ||= import('./src/paths.mjs'));
 const TASK_WORDS = { engage:'Get noticed first: comment on or share something of theirs before asking anything.',
   soft_ask:'Ask a small question about the team or the work. No favour yet.',
   intro_ask:'Ask them to introduce you to the person beyond them.' };
-const CH_WORDS = { email:'Email', linkedin:'LinkedIn', phone:'Phone', in_person:'In person' };
+const ASK_WORDS = { referral:'Ask for a referral to the role', team_question:'Ask about the team and the work first', cold:'Write to them cold' };
+const RESEARCH_CREDITS = 12;   // three searches at 3 (COST.apifyQuery) and one pro read at 3
+/* "Why them", "Why you" and the approach, from the lead's saved web research
+   (paths_research_start + paths_dossier). Every role and fact carries its link
+   and, when the source gave one, its date. */
+const webUrl = u => /^https?:\/\//.test(String(u||'')) ? String(u) : '';
+const ageDays = d => d ? Math.floor((Date.now()-Date.parse(d))/864e5) : null;
+const inPlace = (pl, place) => !place || /^anywhere$/i.test(place) ? true
+  : /^remote$/i.test(place) ? /remote|anywhere/i.test(pl||'') : String(pl||'').toLowerCase().includes(place.toLowerCase());
+function roleLine(r, place){
+  const n=ageDays(r.posted), u=webUrl(r.url);
+  const marks=[!inPlace(r.place,place)&&r.place?`not in ${place}`:'', n!==null&&n>=30?'30+ days old, may close soon':''].filter(Boolean);
+  return `<li>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(r.title)}</a>`:esc(r.title)}${r.place?` · ${esc(r.place)}`:''}
+    ${r.posted?` · posted ${esc(r.posted)}${n!==null?` (${n} day${n===1?'':'s'} ago)`:''}`:''}${marks.length?` · <b>${esc(marks.join(', '))}</b>`:''}
+    ${r.why?`<br><small>${esc(r.why)}</small>`:''}</li>`;
+}
+function researchTiles(l, place){
+  const R=l.research, busy=PEOPLE.busy?'disabled':'';
+  const btn=`<button class="st-chip" id="pplResearch" ${busy}>${R?'Research again':'Research this company'} (${RESEARCH_CREDITS} credits)</button>`;
+  if(!R) return `<div class="st-tile st-y"><p class="st-eb">Why them</p><p>${esc(l.signal||'Hiring now.')}</p>
+    <p class="st-sub">Search the web for their open roles, recent news and the best way in.</p>${btn}</div>`;
+  const seen=new Set(), roles=[...R.postings, ...R.roles].filter(r=>{ const k=r.url||r.title; if(seen.has(k)) return false; seen.add(k); return true; });
+  const fit=R.roles.find(r=>r.fits_you);
+  return `<div class="st-tile st-y"><p class="st-eb">Why them</p>
+      ${roles.length?`<p><b>Open roles</b></p><ul class="st-list">${roles.map(r=>roleLine(r, place)).join('')}</ul>`:'<p>No open role found on their pages or in our data.</p>'}
+      ${R.news.length?`<p><b>What they are doing</b></p><ul class="st-list">${R.news.map(n=>`<li>${esc(n.fact)}${n.date?` · ${esc(n.date)}`:''} · <a href="${esc(webUrl(n.url))}" target="_blank" rel="noopener">source</a></li>`).join('')}</ul>`:''}
+      <p class="st-fine">Researched ${esc(R.at)}. ${btn}</p></div>
+    <div class="st-tile st-g"><p class="st-eb">Why you</p>
+      ${R.verdict==='apply'?`<p><b>Apply${fit?`: ${esc(fit.title)}`:''}</b></p><p>${esc(R.why_you)}</p>`
+        :`<p><b>Pitch yourself${R.pitch_role?` as ${esc(R.pitch_role)}`:''}</b></p><p>${esc(R.pitch_why||R.why_you)}</p><p class="st-fine">A suggestion from what they are doing, not a listed job.</p>`}</div>`;
+}
+function approachLine(l){
+  const R=l.research; if(!R) return '';
+  const a=R.approach||{}, c=a.contact_ref!=null && R.contacts[a.contact_ref];
+  const others=R.contacts.filter((x,k)=>k!==a.contact_ref);
+  return `<p><b>${esc(ASK_WORDS[a.ask]||'')}${c?`: ${esc(c.name)}${c.title?`, ${esc(c.title)}`:''}`:''}</b>${a.why?` ${esc(a.why)}`:''}</p>
+    ${!c&&R.who_to_find?`<p>Look for: ${esc(R.who_to_find)}</p>`:''}
+    ${others.length?`<p class="st-sub">Also there: ${others.map(x=>esc(x.name+(x.title?` (${x.title})`:'')+(x.last_contact?`, last wrote ${x.last_contact}`:''))).join(' · ')}</p>`:''}`;
+}
 async function peopleRun(label, fn){
   PEOPLE.busy=label; PEOPLE.err=''; render();
   try{ await fn(); }catch(e){ PEOPLE.err=e.message||String(e); }
@@ -2219,8 +2258,7 @@ function storyList(p){
     <button class="st-chip" id="pplFind" ${PEOPLE.busy?'disabled':''}>Look again</button>`}`;
 }
 function storyOne(p, l){
-  const w=leadWho(l), t=l.task, d=PEOPLE.dossier[l.id], st=l.stats||{}, mail=w&&w.emails&&w.emails[0];
-  const why=[l.signal, st.open_roles&&!/open role/.test(l.signal||'')?`${st.open_roles} roles open`:'', /posted more than once/.test(l.signal||'')?'':(st.titles||[]).slice(0,3).join(', ')].filter(Boolean).join(' · ');
+  const w=leadWho(l), t=l.task, mail=w&&w.emails&&w.emails[0];
   const changed=PEOPLE.changed&&PEOPLE.changed[l.id];
   const write = !t ? `<div class="st-tile st-g"><p>Every step on this route is warm. Nothing to do here.</p></div>`
     : t.status==='sent' ? `<h2 class="st-h2">How did it go?</h2>
@@ -2237,10 +2275,9 @@ function storyOne(p, l){
   return `<p class="st-eb"><button class="st-link" id="pplBack">‹ ${esc(p.profile.place||'Back')}</button></p>
     <h1 class="st-h">${esc(l.company)}</h1><p class="st-sub">${esc(w?[w.name,w.title].filter(Boolean).join(', '):l.cold?'No one you know there yet':'')}${l.agency?' · a recruitment agency':''}</p>
     ${changed?`<div class="st-tile st-ink"><p class="st-eb">What changed</p><p>${esc(changed)}</p></div>`:''}
-    <div class="st-tile st-y"><p class="st-eb">Why now</p><p>${esc(why||'Hiring now.')}</p>
-      ${d?`<p>${esc(d.company)}</p><p>${esc(d.person)}</p>`:`<button class="st-chip" id="pplResearch" ${PEOPLE.busy?'disabled':''}>Read up on them (1 credit)</button>`}</div>
+    ${researchTiles(l, p.profile.place||'')}
     <div class="st-tile st-w"><p class="st-eb">Your way in</p>${l.cold?'<p>No one you know yet. Write to them cold.</p>':stPath(l)}
-      ${t?`<p><b>Next: ${esc(TASK_WORDS[t.kind]||'')}</b>${d?` ${esc(CH_WORDS[d.channel]||'')}: ${esc(d.channel_reason)}`:''}</p>`:''}</div>
+      ${l.research?approachLine(l):t?`<p><b>Next: ${esc(TASK_WORDS[t.kind]||'')}</b></p>`:''}</div>
     ${l.messages.length?`<details class="st-tile st-w"><summary>What you sent before (${l.messages.length})</summary>${l.messages.map(m=>`<p class="st-sub">${esc(m.sent_at.slice(0,10))}: ${esc(m.body)}</p>`).join('')}</details>`:''}
     ${write}`;
 }
@@ -2309,14 +2346,29 @@ function bindPeople(){
   const l=(PEOPLE.leads||[]).find(x=>x.id===PEOPLE.sel); if(!l) return;
   const w=leadWho(l), body=()=>($('#pplBody')||{}).value||'';
   const put=nl=>{ PEOPLE.leads=PEOPLE.leads.map(x=>x.id===nl.id?nl:x); };
-  on('pplResearch','onclick',()=>peopleRun('Reading up on them…', async()=>{ const r=await hosted('paths_dossier',{ lead_id:l.id }); PEOPLE.dossier[l.id]=r.dossier; put(r.lead); }));
+  on('pplResearch','onclick',()=>peopleRun(`Searching the web for ${l.company}… about a minute.`, async()=>{
+    const p=P(), trk=(p.profile.tracks||[]).find(x=>x.id===p.track)||{}, place=p.profile.place||'';
+    // The searches are paid once: if reading them fails, the next press reads the same run again.
+    let id=(PEOPLE.run||={})[l.id];
+    if(!id) id=PEOPLE.run[l.id]=(await hosted('paths_research_start',{ lead_id:l.id, role:trk.label||'', place })).id;
+    for(let i=0;;i++){
+      const st=(await hosted('apify_status',{ id })).status;
+      // A run that ran out of time still holds the searches it finished: read those.
+      if(st==='SUCCEEDED' || st==='TIMED-OUT') break;
+      if(/FAILED|ABORTED/.test(st) || i>=120){ delete PEOPLE.run[l.id]; throw new Error('The web search did not finish. Press again to retry.'); }
+      await new Promise(r=>setTimeout(r,3000));
+    }
+    PEOPLE.busy='Reading what we found…'; render();
+    put((await hosted('paths_dossier',{ lead_id:l.id, run_id:id, place, cv:String(p.raw||'').slice(0,6000) })).lead);
+    delete PEOPLE.run[l.id];
+  }));
   on('pplBody','oninput',async()=>{ PEOPLE.draft[l.id]=body(); const {isRepeatMessage}=await pathsLib();
     const rep=!!w && isRepeatMessage(l.messages, w.id, body()); $('#pplRepeat').hidden=!rep; PEOPLE.repeatOk=false; });
   on('pplCopy','onclick',()=>{ const t=$('#pplBody'); t.select(); try{ navigator.clipboard.writeText(t.value); }catch(_){ document.execCommand('copy'); } });
   on('pplMail','onclick',()=>{ location.href=`mailto:${encodeURIComponent(w.emails[0])}?body=${encodeURIComponent(body())}`; });
   on('pplSent','onclick',()=>{ const text=body().trim(); if(!text) return alert('Write your message first.');
     const keep=text; peopleRun('Saving…', async()=>{
-      const r=await hosted('paths_message',{ task_id:l.task.id, to_person_id:w?w.id:null, channel:(PEOPLE.dossier[l.id]||{}).channel||l.task.channel, body:keep, confirm_repeat:PEOPLE.repeatOk });
+      const r=await hosted('paths_message',{ task_id:l.task.id, to_person_id:w?w.id:null, channel:l.task.channel, body:keep, confirm_repeat:PEOPLE.repeatOk });
       if(r.repeat){ PEOPLE.repeatOk=true; throw new Error('You sent them these same words before. Press I sent it again to save it anyway.'); }
       l.messages.push(r.message); l.task.status='sent'; delete PEOPLE.draft[l.id]; }); });
   on('pplLog','onclick',()=>{ const tldr=$('#pplTldr').value.trim(); if(!tldr) return alert('A line on what happened, first.');
@@ -2855,7 +2907,7 @@ async function afterAuth(){
      in a moment ago, and carried into another account they would make the next
      save look like a mass deletion. */
   DB={profiles:{},current:null}; LAST_SAVED=null; PROFILE_IDS={}; MIGRATED=false;
-  Object.assign(PEOPLE, { leads:null, sel:null, dossier:{}, draft:{}, busy:'', err:'', edit:false, changed:null, contacts:{} });
+  Object.assign(PEOPLE, { leads:null, sel:null, run:{}, draft:{}, busy:'', err:'', edit:false, changed:null, contacts:{} });
   if(cloudNow()) splash('Loading your account\u2026');
   try{ await afterAuthInner(); }
   catch(e){
