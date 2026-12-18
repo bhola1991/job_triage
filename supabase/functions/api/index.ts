@@ -17,6 +17,7 @@ import { JUDGE_EXEMPLAR_CAP, judge } from "../_shared/judge.ts";
 // unpdf wraps pdf.js for serverless runtimes and has no dependencies of its own.
 import { extractText, getDocumentProxy } from "npm:unpdf@1.8.1";
 // The rules a closing date must pass; the same rules as index.html's, tested side by side.
+import { EVENTS as SIGNAL_EVENTS, FEEDS as SIGNAL_FEEDS, cleanEvents, extractPrompt, parseRss, sectorScores } from "../../../src/signals.mjs";
 import { FLOOR as PATHS_FLOOR, cleanResearch, findPaths, isRepeatMessage, linkStrength, nextTask, pickPages, placeMatch, rankLeads, researchQueries } from "../../../src/paths.mjs";
 import { closedOk as examClosedOk, dateOk as examDateOk, dateWindows as examWindows, daysTo as examDaysTo } from "../_shared/deadline.js";
 
@@ -1124,6 +1125,54 @@ async function readFollowing(url: string, render: boolean) {
     followed.push(doc.url); text += `\n--- from ${doc.url} ---\n` + doc.text.slice(0, 40_000); }
   return { text, followed };
 }
+/* ── signal_refresh: the news, read once a night for everyone (2026-12-18) ──
+   One feed per call (.github/workflows/signals.yml loops them), so each fits
+   the function's wall clock. Articles already stored are skipped; the rest go
+   to one flash call, and cleanEvents keeps only events that point at an
+   article we sent. An article with no event is stored as 'none' so it is not
+   asked about again; if the model fails, nothing is stored and tomorrow retries. */
+async function signalRefresh(id: string) {
+  if (!id) return { feeds: Object.keys(SIGNAL_FEEDS) };
+  const url = (SIGNAL_FEEDS as Record<string, string>)[id]; if (!url) throw new Http(400, "unknown feed");
+  const r = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { "User-Agent": "Mozilla/5.0 (compatible; JobTriageBot/1.0; +https://jobtriage.in)" } }).catch(() => null);
+  const items = r && r.ok ? (parseRss(await r.text()) as Any[]).slice(0, 60) : [];
+  if (!items.length) return { feed: id, read: 0, kept: 0, note: "feed not readable" };
+  // In tens: Google News links run to ~300 characters, and sixty of them in one query string is "URI too long".
+  const known = new Set<string>();
+  await chunked(items.map((a) => a.url), 10, async (urls) => {
+    for (const x of ok(await admin.from("signal").select("url").in("url", urls)) as Any[]) known.add(x.url);
+  });
+  const fresh = items.filter((a) => !known.has(a.url));
+  if (!fresh.length) return { feed: id, read: items.length, fresh: 0, kept: 0 };
+  const today = new Date().toISOString().slice(0, 10);
+  /* Fifteen headlines a call, in parallel: flash reasons for ~330 tokens a
+     headline before it answers, and sixty in one call ran out before writing
+     anything (2026-12-18). A batch whose answer does not parse stores nothing. */
+  const batches: Any[][] = [];
+  for (let k = 0; k < fresh.length; k += 15) batches.push(fresh.slice(k, k + 15));
+  const done = await Promise.all(batches.map(async (batch) => {
+    const m = await fetch("https://api.deepseek.com/chat/completions", {
+      method: "POST", signal: AbortSignal.timeout(110_000),
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + secret("DEEPSEEK_API_KEY") },
+      body: JSON.stringify({ model: LLM_MODELS.flash, max_tokens: 12000, messages: [{ role: "user", content: extractPrompt(batch, today) }] }),
+    }).catch(() => null);
+    const d = m && m.ok ? await m.json().catch(() => null) : null;
+    const u = d?.usage || {};
+    if (d) await logUsage([{ user_id: null, kind: "llm", source: "deepseek", units: 1, tokens_in: u.prompt_tokens || 0, tokens_out: u.completion_tokens || 0,
+      cost_inr: inr(((u.prompt_tokens || 0) * (DEEPSEEK_USD_PER_M[LLM_MODELS.flash]?.in || 0) + (u.completion_tokens || 0) * (DEEPSEEK_USD_PER_M[LLM_MODELS.flash]?.out || 0)) / 1e6),
+      note: `signal_refresh ${id}` }]);
+    const out = String(d?.choices?.[0]?.message?.content || "");
+    let j: Any = null; try { j = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)); } catch { /* retried tomorrow */ }
+    if (!j || !Array.isArray(j.e)) return null;
+    const events = new Map((cleanEvents(j, batch) as Any[]).map((e) => [e.url, e]));
+    return batch.map((a) => ({ ...(events.get(a.url) || { url: a.url, title: a.title, source: a.source, event: "none" }), published: a.published || null, feed: id }));
+  }));
+  const rows = done.filter(Boolean).flat() as Any[];
+  if (rows.length) ok(await admin.from("signal").upsert(rows, { onConflict: "url", ignoreDuplicates: true }));
+  return { feed: id, read: items.length, fresh: fresh.length, batches: batches.length, answered: done.filter(Boolean).length,
+    kept: rows.filter((r) => r.event !== "none").length };
+}
+
 async function examRefresh(id: string) {
   if (!id) return { bodies: Object.keys(EXAM_BODIES) };
   const url = EXAM_BODIES[id]; if (!url) throw new Http(400, "unknown body");
@@ -1329,6 +1378,7 @@ async function hydrateLeads(me: Any, user: string, leads: Any[]) {
   const orgs = ok(await me.from("organisation").select("id,company_key,kind").in("id", needs.map((n) => n.org_id))) as Any[];
   const stats = ok(await me.from("company_stats").select("company_key,name,open_roles,new_7d,new_30d,days_open,titles,cities")
     .in("company_key", orgs.map((o) => o.company_key))) as Any[];
+  const named = new Map((ok(await me.from("signal_company").select("company_key,company").in("company_key", orgs.map((o) => o.company_key))) as Any[]).map((c) => [c.company_key, c.company]));
   const steps = ok(await me.from("path_step").select("lead_id,position,link_id,state").in("lead_id", ids).order("position")) as Any[];
   const linkIds = [...new Set(steps.map((s) => s.link_id).filter(Boolean))];
   const links = linkIds.length ? ok(await me.from("link").select("id,from_person,to_person,kind,strength,last_contact").in("id", linkIds)) as Any[] : [];
@@ -1355,13 +1405,15 @@ async function hydrateLeads(me: Any, user: string, leads: Any[]) {
     const to = t ? (t.kind === "intro_ask" ? path[t.position - 1] : path[t.position])?.person ?? null : null;
     return { id: l.id, need_id: l.need_id, fit: l.fit, path_strength: l.path_strength, cold: l.cold, research: l.research || null,
       org_id: n.org_id || null, company_key: o.company_key || "",
-      company: st?.name || o.company_key || "", agency: o.kind === "agency", signal: n.signal || "", source_url: n.source_url || "", stats: st,
+      company: st?.name || named.get(o.company_key) || o.company_key || "", agency: o.kind === "agency", signal: n.signal || "", source_url: n.source_url || "", stats: st,
       steps: path, task: t && { ...t, to }, messages: msgs.filter((m) => ts.some((x) => x.id === m.task_id)) };
   });
 }
 async function listLeads(me: Any, user: string) {
-  const leads = await allRows(() => me.from("lead").select("id,need_id,fit,path_strength,cold,research").eq("seeker_id", user).order("id"));
-  return hydrateLeads(me, user, rankLeads(leads, 10));
+  // The latest search's ten. Older leads keep their research and messages; a search that finds them again brings them back.
+  const leads = await allRows(() => me.from("lead").select("id,need_id,fit,path_strength,cold,research,found_at").eq("seeker_id", user).order("id"));
+  const last = leads.reduce((m: string, l: Any) => (l.found_at > m ? l.found_at : m), "");
+  return hydrateLeads(me, user, rankLeads(leads.filter((l: Any) => l.found_at === last), 10));
 }
 // After the steps of a lead change: its strength, whether it is cold, its next task.
 async function settleLead(me: Any, leadId: string) {
@@ -1391,7 +1443,8 @@ async function handle(req: Request): Promise<Response> {
     if (token && (role === "service_role" || token === secret("SUPABASE_SERVICE_ROLE_KEY"))) {
       const sb = await req.json().catch(() => ({}));
       if (sb.action === "exam_refresh") return json(await examRefresh(String(sb.body || "")));
-      throw new Http(403, "the service key runs exam_refresh only");
+      if (sb.action === "signal_refresh") return json(await signalRefresh(String(sb.feed || "")));
+      throw new Http(403, "the service key runs exam_refresh and signal_refresh only");
     }
     const b = await req.json().catch(() => ({}));
     const { data: auth } = await admin.auth.getUser(token);
@@ -2090,8 +2143,15 @@ async function handle(req: Request): Promise<Response> {
       case "paths_find": {
         // Only companies with roles in the place the seeker named (company_stats.cities);
         // blank or "anywhere" keeps every one. Warm and cold alike.
-        const place = String(b.place || "").slice(0, 80);
+        const place = String(b.place || "").slice(0, 80), sector = String(b.sector || "").slice(0, 60);
         const { needs, paths } = await pathGraph(me, user);
+        // Companies in the news (signal_company): where they are, and what sector.
+        const news = new Map((await allRows(() => me.from("signal_company").select("company_key,company,sector,city,event").order("company_key"))).map((c) => [c.company_key, c]));
+        const local = (k: string) => { const c = news.get(k); return !!c && placeMatch([c.city], place); };
+        // A national story ("India") says nothing about one city: it counts only when the seeker is open to anywhere.
+        const open = !place || /^(anywhere|remote)$/i.test(place) || b.wide === true;   // wide: a sector picked from India's trends
+        const national = (k: string) => { const c = news.get(k); return open && !!c && /^india$/i.test(c.city || ""); };
+        const inSector = (k: string) => !sector || news.get(k)?.sector === sector;
         const needBy = new Map(needs.map((n) => [n.id, n]));
         const orgOf = (p: Any) => needBy.get(p.needId)?.org_id;
         const keyOf = new Map<string, string>();
@@ -2102,13 +2162,19 @@ async function handle(req: Request): Promise<Response> {
         await chunked([...new Set(keyOf.values())], 200, async (keys) => {
           for (const st of ok(await me.from("company_stats").select("company_key,cities").in("company_key", keys)) as Any[]) citiesOf.set(st.company_key, st.cities);
         });
-        const warm = paths.filter((p) => !p.cold && placeMatch(citiesOf.get(keyOf.get(orgOf(p)) as string), place))
+        const warm = paths.filter((p) => { const k = keyOf.get(orgOf(p)) as string;
+            return !p.cold && inSector(k) && (placeMatch(citiesOf.get(k), place) || local(k) || (!!news.get(k) && national(k))); })
           .sort((x, y) => y.strength - x.strength).slice(0, PATHS_MAX_FITS);
         // Place first, over every company: a cap before the filter dropped every small
         // local employer (0 new this week) behind thousands of busy remote ones.
-        const busy = (await allRows(() => me.from("company_stats").select("company_key,cities").eq("is_agency", false)
+        // In the news here first, then hiring here on the boards, then in the news nationally.
+        // A sector narrows to companies in the news in that sector: the boards carry no sector.
+        const boards = sector ? [] : (await allRows(() => me.from("company_stats").select("company_key,cities").eq("is_agency", false)
           .order("new_7d", { ascending: false }).order("open_roles", { ascending: false }).order("company_key")))
-          .filter((st) => placeMatch(st.cities, place)).slice(0, 300);
+          .filter((st) => placeMatch(st.cities, place)).map((st) => st.company_key);
+        const inNews = [...news.keys()].filter(inSector);
+        const busy = [...new Set([...inNews.filter(local), ...boards, ...inNews.filter((k) => !local(k) && national(k))])]
+          .slice(0, 300).map((company_key) => ({ company_key }));
         const rank = new Map(busy.map((st, i) => [st.company_key, i]));
         const orgs = new Map(busy.length ? (await allRows(() => me.from("organisation").select("id,company_key").in("company_key", busy.map((st) => st.company_key)).order("id"))).map((o) => [o.id, o.company_key]) : []);
         const cold = paths.filter((p) => p.cold && orgs.has(orgOf(p)))
@@ -2116,7 +2182,8 @@ async function handle(req: Request): Promise<Response> {
           .slice(0, PATHS_MAX_FITS - warm.length);
         const pick = [...warm, ...cold];
         const info = await hydrateLeads(me, user, pick.map((p) => ({ id: p.needId, need_id: p.needId, fit: 0, path_strength: p.strength, cold: p.cold })));
-        return json({ place, candidates: info.map((x) => ({ need_id: x.need_id, company: x.company, signal: x.signal, stats: x.stats, path_strength: x.path_strength, cold: x.cold })) });
+        return json({ place, sector, candidates: info.map((x) => ({ need_id: x.need_id, company: x.company, signal: x.signal, stats: x.stats, path_strength: x.path_strength, cold: x.cold,
+          roles: (SIGNAL_EVENTS as Any)[news.get(x.company_key)?.event]?.roles || [] })) });
       }
 
       // The fits back from the scorer: rank by fit x path strength, keep the top
@@ -2128,7 +2195,8 @@ async function handle(req: Request): Promise<Response> {
         if (!fits.size) throw new Http(400, "no fits");
         const { paths } = await pathGraph(me, user, [...fits.keys()]);
         const top = rankLeads(paths.map((p) => ({ ...p, fit: fits.get(p.needId), pathStrength: p.strength })), 10) as Any[];
-        const saved = ok(await me.from("lead").upsert(top.map((p) => ({ seeker_id: user, need_id: p.needId, fit: p.fit, path_strength: p.strength, cold: p.cold })),
+        const found = new Date().toISOString();
+        const saved = ok(await me.from("lead").upsert(top.map((p) => ({ seeker_id: user, need_id: p.needId, fit: p.fit, path_strength: p.strength, cold: p.cold, found_at: found })),
           { onConflict: "seeker_id,need_id" }).select("id,need_id")) as Any[];
         const idOf = new Map(saved.map((l) => [l.need_id, l.id]));
         ok(await me.from("path_step").delete().in("lead_id", saved.map((l) => l.id)));
@@ -2168,6 +2236,9 @@ async function handle(req: Request): Promise<Response> {
         // Our own postings for the company, with their dates and links: listed as they are.
         const postings = lead.company_key
           ? (ok(await me.rpc("company_postings", { p_key: lead.company_key, p_limit: 5 })) as Any[]).filter((x) => x.url) : [];
+        // What the nightly news read already holds about the company (signal_refresh): dated, linked.
+        const tracked = lead.company_key ? (ok(await me.from("signal").select("title,summary,event,city,published,url")
+          .eq("company_key", lead.company_key).neq("event", "none").order("published", { ascending: false }).limit(5)) as Any[]) : [];
         // Everyone the seeker knows there. Their names stay here: the model gets roles only.
         const affs = lead.org_id ? ok(await me.from("affiliation").select("person_id,role").eq("org_id", lead.org_id)) as Any[] : [];
         const ppl = affs.length ? ok(await me.from("person").select("id,name,handles").eq("seeker_id", user).in("id", affs.map((a) => a.person_id))) as Any[] : [];
@@ -2178,14 +2249,14 @@ async function handle(req: Request): Promise<Response> {
         const place = cut(b.place, 80), cv = cut(b.cv, 6000), home = cut(b.home, 120), relocate = b.relocate === true;
         const facts = {
           company: lead.company, agency: lead.agency, seeker_place: place || "anywhere", seeker_lives_in: home || "unknown", seeker_will_relocate: relocate, today: new Date().toISOString().slice(0, 10),
-          our_postings: postings, search_results: serp, pages,
+          our_postings: postings, news_we_track: tracked, search_results: serp, pages,
           contacts: contacts.map((c, k) => ({ ref: k, title: c.title || "unknown", wrote_last: c.last_contact || "never", has_email: !!c.email, has_linkedin: !!c.linkedin })),
         };
         const prompt = `You research one company for a job seeker, from what was found on the web and in our job data, and say why they should approach it and how.
 
 RULE: return research only. Do NOT write, draft, outline or suggest any message, opener, greeting, subject line, template, example wording, or sentence the seeker could send or adapt. The seeker writes every message in their own voice.
 
-Use only the facts below and the seeker's CV; never invent a role, a date, a link or a fact. Every role and news item must carry a url copied exactly from our_postings, search_results or pages. Dates are YYYY-MM-DD and only when the source states one; otherwise "". Write plain sentences to the seeker in the second person ("you"): never name a field, a key or a null, and leave out what the sources do not say.
+Use only the facts below and the seeker's CV; never invent a role, a date, a link or a fact. Every role and news item must carry a url copied exactly from our_postings, news_we_track, search_results or pages. Dates are YYYY-MM-DD and only when the source states one; otherwise "". Write plain sentences to the seeker in the second person ("you"): never name a field, a key or a null, and leave out what the sources do not say.
 
 Where the seeker can work comes first. A role fits only if it is remote, or in or near where the seeker lives, or the seeker will relocate. "anywhere" as a place means the seeker has not narrowed the search; it does NOT mean they will move. A role in another city or country is not a fit for someone who will not relocate, however good the skills match: mark it fits_you false and say so in its why. If they would relocate, say what it takes (a visa, a local language) in the why.
 Decide: if an open role fits the seeker's CV and where they can work, verdict "apply" and say why, quoting the posting. If none fits (wrong function, wrong place, none open), verdict "pitch": name the role they could pitch FROM WHERE THEY LIVE (or remotely), justified by what the sources show the company doing there or online (an office, a market, a language, a team they keep hiring for) set against the CV. Answer "why would they need this person, there" plainly; if the sources give no reason the company needs anyone where the seeker lives, say that.
@@ -2209,11 +2280,25 @@ Facts: ${JSON.stringify(facts)}`;
         const { text, s } = out;
         let d: Any = {};
         try { d = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); } catch { /* cleanResearch keeps what can be traced */ }
-        const urls = new Set<string>([...postings.map((x) => x.url), ...serp.map((x: Any) => x.url), ...pages.map((x: Any) => x.url)]);
+        const urls = new Set<string>([...postings.map((x) => x.url), ...tracked.map((x) => x.url), ...serp.map((x: Any) => x.url), ...pages.map((x: Any) => x.url)]);
         const research = { at: facts.today, place, postings: postings.map((x) => ({ title: x.title, place: x.location || "", posted: x.posted || "", url: x.url })),
           contacts, ...cleanResearch(d, { urls, contacts: contacts.length, home, relocate }) };
         ok(await me.from("lead").update({ research }).eq("id", lead.id));
         return json({ lead: { ...lead, research }, ...wallet(s) });
+      }
+
+      /* "Where the hiring is" for a place: the sectors with the most recent
+         events that need people, from public.signal (signal_refresh). */
+      case "signals_sectors": {
+        const place = String(b.place || "").slice(0, 80);
+        const since = new Date(Date.now() - 31 * 864e5).toISOString().slice(0, 10);
+        const rows = ok(await me.from("signal").select("company,sector,city,event,summary,title,url,published")
+          .neq("event", "none").gte("published", since).order("published", { ascending: false }).limit(4000)) as Any[];
+        /* A city with too little news of its own (one night of feeds gives Kolkata
+           about ten events) shows India's sectors instead, and says so. */
+        const here = sectorScores(rows, { place }) as Any[];
+        const wide = !/^(|anywhere|remote)$/i.test(place.trim()) && here.reduce((n, g) => n + g.n, 0) < 8;
+        return json({ place, scope: wide ? "india" : "here", sectors: (wide ? sectorScores(rows, { place: "" }) as Any[] : here).slice(0, 6) });
       }
 
       /* Web research, step 1 of 2: three Google searches about the company and

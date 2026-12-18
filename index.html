@@ -606,6 +606,8 @@
 .st-note{ background:var(--st-ink); color:var(--st-pap); border-radius:12px; padding:10px 14px; font-weight:600; }
 .st-tile{ display:flex; flex-direction:column; gap:8px; text-align:left; font:inherit; color:var(--st-txt);
   border:3px solid var(--st-ink); border-radius:18px; padding:16px; box-shadow:5px 5px 0 var(--st-ink); background:#fff; }
+.st-sectors{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.st-sec small{ font-size:12px; line-height:1.35; }
 .st-list{ margin:0; padding-left:18px; } .st-list li{ margin:4px 0; } .st-list a{ color:inherit; font-weight:600; }
 button.st-tile{ cursor:pointer; } button.st-tile:hover{ transform:translate(-1px,-1px); box-shadow:6px 6px 0 var(--st-ink); }
 .st-w{ background:#fff; } .st-g{ background:var(--st-grn); } .st-y{ background:var(--st-yel); } .st-r{ background:var(--st-red); }
@@ -2195,10 +2197,10 @@ const peopleImport = (source, contacts) => peopleRun('Adding your contacts…', 
   (PEOPLE.contacts||={})[source]=((PEOPLE.contacts[source])||0)+r.people;
 });
 // Paths first (server), then fit with the existing scorer, then the ten.
-async function findCore(place){
-  const p=P(), {candidates}=await hosted('paths_find',{ place });
-  if(!candidates.length) throw new Error(`No company hiring in ${place} that we could find yet. Try a nearby city, Remote, or again after tonight’s crawl.`);
-  const judged=await judgeMany(candidates.map(c=>({ title:(c.stats&&c.stats.titles||[])[0]||'Open roles', company:c.company,
+async function findCore(place, sector=''){
+  const p=P(), {candidates}=await hosted('paths_find',{ place, sector, wide:!!sector&&PEOPLE.sectorScope==='india' });
+  if(!candidates.length) throw new Error(`No company ${sector?`in ${sector} `:''}hiring in ${place} that we could find yet. Try ${sector?'all sectors, ':''}a nearby city, Remote, or again after tonight’s crawl.`);
+  const judged=await judgeMany(candidates.map(c=>({ title:(c.stats&&c.stats.titles||[])[0]||(c.roles||[]).join(' / ')||'Open roles', company:c.company,
     location:((c.stats&&c.stats.cities)||[]).join(', '), description:[c.signal, 'Roles: '+((c.stats&&c.stats.titles)||[]).join('; ')].join('\n') })),
     candidateOf(p.profile, p.track), exemplarOf(p.profile));
   const fits=candidates.map((c,k)=>({ need_id:c.need_id, fit:(fitFromJudgment(judged[k])??0)/100 }));
@@ -2236,6 +2238,28 @@ function storyWhere(p){
     <p class="st-fine">Nothing is ever sent for you. You write every message.</p>
     ${CLOUD&&USER?'<p class="st-fine"><button class="st-link" id="stOut">Sign out</button></p>':''}`;
 }
+/* "Where the hiring is" (2026-12-18): sectors with the most recent events that
+   need people (signals_sectors, from the nightly news read), for the place.
+   Picking one narrows the list to companies in the news in that sector. */
+const sectorsLoad = place => { PEOPLE.sectorsFor=place;
+  hosted('signals_sectors',{ place }).then(r=>{ PEOPLE.sectors=r.sectors||[]; PEOPLE.sectorScope=r.scope; render(); }).catch(()=>{ PEOPLE.sectors=[]; }); };
+const EVENT_WORDS = { funding:['funding round','funding rounds'], expansion:['expansion','expansions'], launch:['launch','launches'],
+  acquisition:['acquisition','acquisitions'], hiring:['hiring drive','hiring drives'], plant:['new plant','new plants'],
+  leadership:['leadership hire','leadership hires'], regulation:['new rule','new rules'] };
+function sectorStrip(place){
+  if(PEOPLE.sectorsFor!==place){ PEOPLE.sectors=null; setTimeout(()=>sectorsLoad(place)); }
+  const list=PEOPLE.sectors||[], on=P().profile.sector||'';
+  if(!list.length) return '';
+  const wide=PEOPLE.sectorScope==='india', where=/^(remote|anywhere)$/i.test(place)||wide?'across India':`in ${place}`;
+  return `<p class="st-eb">Where the hiring is · ${esc(where)} · from this month's news</p>
+    ${wide&&!/^(remote|anywhere)$/i.test(place)?`<p class="st-sub">Not enough ${esc(place)} news yet, so these are India's trends; picking one looks across India.</p>`:''}
+    <div class="st-sectors">${list.slice(0,4).map(g=>{ const ev=Object.entries(g.events).filter(([k])=>EVENT_WORDS[k]).sort((a,b)=>b[1]-a[1]).slice(0,2);
+      const ex=g.examples[0];
+      return `<button class="st-tile ${on===g.sector?'st-g':'st-w'} st-sec" data-stsector="${esc(g.sector)}">
+        <b>${esc(g.sector)}</b><span>${ev.map(([k,n])=>`${n} ${EVENT_WORDS[k][n===1?0:1]}`).join(', ')}</span>
+        <small>Needs: ${esc(g.roles.join(', '))}</small>${ex?`<small>e.g. ${esc(ex.company)}: ${esc(ex.summary)}</small>`:''}</button>`; }).join('')}</div>
+    ${on?`<p class="st-sub">Showing companies in the news in ${esc(on)}. <button class="st-link" id="stAllSectors">All sectors</button></p>`:''}`;
+}
 function storyList(p){
   const place=p.profile.place, all=PEOPLE.leads||[], f=PEOPLE.f||'all';
   const ppl=all.filter(stIsPerson), cos=all.filter(l=>!stIsPerson(l));
@@ -2245,6 +2269,7 @@ function storyList(p){
       <span>${l.cold?'No one you know yet. Start cold.':esc(leadWho(l)?`${leadWho(l).name}${leadWho(l).title?', '+leadWho(l).title:''}`:'Through people you know')}</span>
       <small>${esc(l.signal||'')}</small></button>`;
   return `<p class="st-eb">${esc(place)} · <button class="st-link" id="stEdit">change</button></p><h1 class="st-h">Who to talk to</h1>
+    ${sectorStrip(place)}
     <div class="st-row">${[['all','All',all.length],['people','People',ppl.length],['co','Companies',cos.length]].map(([k,t,n])=>
       `<button class="st-chip${f===k?' st-on':''}" data-stf="${k}">${t} ${n}</button>`).join('')}</div>
     ${all.length&&!ppl.length?`<p class="st-sub">No people yet, so: companies, and your way in to each.</p>`:''}
@@ -2295,7 +2320,7 @@ const peopleConns = () => loadConns().map(c=>({ name:c.n, org:c.c, title:c.p, li
 const storyGo = place => peopleRun(`Finding who can get you in, in ${place}…`, async()=>{
   const p=P(), conns=peopleConns();
   if(!p||!p.raw) throw new Error('Add your CV first: it is how we judge who needs you.');
-  p.profile.place=place; PEOPLE.edit=false; PEOPLE.sel=null; await save();
+  p.profile.place=place; p.profile.sector=''; PEOPLE.edit=false; PEOPLE.sel=null; await save();
   if(conns.length && p.profile.paths_imported!==conns.length){
     await hosted('paths_import',{ source:'linkedin', contacts:conns.slice(0,5000) });
     p.profile.paths_imported=conns.length; await save(); }
@@ -2308,7 +2333,7 @@ const storyGo = place => peopleRun(`Finding who can get you in, in ${place}…`,
 const storyCv = (text, name, readErr) => peopleRun('Reading your CV…', async()=>{
   if(!String(text||'').trim()) throw readErr || new Error('That file came through empty.');
   const parsed=await extractProfile(text), old=P();
-  if(old){ old.profile=Object.assign(parsed, { place:old.profile.place, paths_imported:old.profile.paths_imported }); old.raw=text;
+  if(old){ old.profile=Object.assign(parsed, { place:old.profile.place, sector:old.profile.sector, paths_imported:old.profile.paths_imported }); old.raw=text;
     if(!(parsed.tracks||[]).some(t=>t.id===old.track)) old.track=(parsed.tracks[0]||{}).id; }
   else{ const id='p_'+Date.now().toString(36);
     DB.profiles[id]={ profile:parsed, raw:text, track:(parsed.tracks[0]||{}).id, jobs:[], created:today() }; DB.current=id; }
@@ -2329,11 +2354,15 @@ function bindPeople(){
     document.querySelectorAll('[data-stplace]').forEach(x=>x.classList.toggle('st-on',x===b)); });
   document.querySelectorAll('[data-stf]').forEach(b=>b.onclick=()=>{ PEOPLE.f=b.dataset.stf; render(); });
   on('stEdit','onclick',()=>{ PEOPLE.edit=true; render(); });
+  const pickSector=s=>{ P().profile.sector=s; save();
+    peopleRun(s?`Finding companies in ${s}…`:'Finding who can get you in…', ()=>findCore(P().profile.place, s)); };
+  document.querySelectorAll('[data-stsector]').forEach(b=>b.onclick=()=>pickSector(b.dataset.stsector===P().profile.sector?'':b.dataset.stsector));
+  on('stAllSectors','onclick',()=>pickSector(''));
   on('stCv','onchange',e=>{ const f=e.target.files[0]; e.target.value=''; if(f) readFile(f, storyCv); });
   on('stOut','onclick',signOut);
   on('stGo','onclick',()=>{ const v=$('#stPlace').value.trim(); if(!v) return $('#stPlace').focus(); storyGo(v); });
   on('pplBack','onclick',()=>{ PEOPLE.sel=null; render(); });
-  on('pplFind','onclick',()=>peopleRun('Finding who can get you in…', ()=>findCore(P().profile.place)));
+  on('pplFind','onclick',()=>peopleRun('Finding who can get you in…', ()=>findCore(P().profile.place, P().profile.sector||'')));
   const cf=$('#stConnFile');
   on('stConns','onclick',()=>cf.click());
   if(cf) cf.onchange=e=>{ const file=e.target.files[0]; if(!file) return; cf.value='';

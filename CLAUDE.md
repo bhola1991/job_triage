@@ -378,6 +378,22 @@ them, and whether the single-file property survives.
 > `worktree-v1-paths` and earlier, not this branch. The edge function still
 > serves the old actions (`pipeline-map --check` warns that the app never calls
 > them): they are there to build outward from.
+>
+> **What the search is based on (2026-12-18):** companies hiring on the job
+> boards (`company_stats`) AND companies in the news (`public.signal`, read
+> nightly by `signal_refresh` from the Google News searches and publisher feeds
+> in `src/signals.mjs`, `.github/workflows/signals.yml` at 03:30 IST;
+> `refresh_needs` makes each a need with the headline and its link). Screen 2's
+> "Where the hiring is" strip (`signals_sectors`, `sectorScores`) scores sectors
+> by events that need people (funding, expansions, plants, launches, ...; a
+> layoff counts against) and names the generalist roles each opens; a city
+> counts only its own and its state's news, and with under 8 events it shows
+> India's trends and says so. Screen 3's research (`paths_research_start` +
+> `paths_dossier`, 10 credits) searches the web about the company (never a
+> person's name), and `cleanResearch` drops anything without a link we saw and
+> turns a role the seeker cannot reach (not remote, not their city, will not
+> relocate) into a pitch. A lead belongs to the search that found it
+> (`lead.found_at`): the list is the latest search.
 
 There is **no icon library, no sprite sheet, and no naming convention** — because
 there are almost no icons.
@@ -679,6 +695,8 @@ INTAKE.md               Build brief: asking the person what they WANT (intent, s
 PLAN.md  AUDIT.md       Dated records of earlier briefs and findings. NOT rewritten as the project moves; read as of their own date.
 src/index.js            Cloudflare Worker: POST /api/contact, else env.ASSETS.fetch().
 src/reply-match.mjs     Inbound-mail decision logic. One copy, two consumers.
+src/paths.mjs           Paths to people and the web research's rules. Shared by the app and the edge function.
+src/signals.mjs         Market signals: the feeds, event extraction rules, sector scores. Edge function only.
 src/mime-lite.mjs       Just enough MIME to classify a mail. Hand-written: no root package.json.
 pricing/terms/refund/privacy/contact.html
 sw.js  manifest.json  icon.svg      PWA shell.
@@ -836,7 +854,8 @@ that skill with it rather than every machine being set up by hand.
    node scripts/selfcheck-linkedin.js   # the LinkedIn archive; message text is never kept
    node scripts/selfcheck-verify.js     # checks.json stays bounded: pruned and retired rows go
    node scripts/selfcheck-tokens.js     # token drift across the four consumers
-   node scripts/selfcheck-paths.js      # paths to people: place match, routes, repeat messages
+   node scripts/selfcheck-paths.js      # paths to people: place match, routes, repeat messages, research
+   node scripts/selfcheck-signals.js    # market signals: RSS, events traced to articles, sector scores
    node scripts/pipeline-map.js --check
    node scripts/selfcheck-icon.js       # needs Obsidian; SKIP is not a pass
    cd ui-kit && npm run build && npm run selfcheck   # must print 17/17

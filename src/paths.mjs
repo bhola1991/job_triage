@@ -164,7 +164,8 @@ export function isRepeatMessage(messages, toPersonId, body) {
 // free text such as "Kolkata, West Bengal, India"). Blank or "anywhere" matches
 // everything; otherwise any city naming the place, or one of its other spellings.
 // ponytail: a short alias table, not a gazetteer; add a spelling when a city is missed.
-const PLACE_ALIASES = [['kolkata', 'calcutta'], ['bengaluru', 'bangalore'], ['mumbai', 'bombay'], ['chennai', 'madras'],
+// A state written in full counts for its capital: news says "West Bengal" where a posting says "Kolkata". Never just "bengal": it is inside "bengaluru".
+const PLACE_ALIASES = [['kolkata', 'calcutta', 'west bengal'], ['bengaluru', 'bangalore', 'karnataka'], ['mumbai', 'bombay'], ['chennai', 'madras', 'tamil nadu'], ['hyderabad', 'telangana'],
   ['gurugram', 'gurgaon'], ['delhi', 'new delhi', 'ncr'], ['remote', 'work from home', 'wfh', 'anywhere in india']];
 export function placeMatch(cities, place) {
   const p = String(place || '').trim().toLowerCase();

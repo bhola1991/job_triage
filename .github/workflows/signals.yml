@@ -1,0 +1,44 @@
+# Market signals for everyone, every night (2026-12-18). Each news feed in
+# src/signals.mjs is read once by the edge function's signal_refresh into
+# public.signal, then refresh_needs turns companies in the news into needs.
+# One call per feed: each must finish inside the function's 150s wall clock.
+# Runs before the 05:00 IST crawl, whose refresh_needs picks them up again.
+#
+# Secrets: the crawl's own SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. The
+# service key may run exam_refresh and signal_refresh and nothing else on the function.
+name: Market signals
+
+on:
+  schedule:
+    - cron: '0 22 * * *'          # 03:30 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - name: Read every news feed
+        run: |
+          call() { curl -s -m 170 -X POST "$SUPABASE_URL/functions/v1/api" -H "Authorization: Bearer $KEY" -H "apikey: $KEY" \
+                     -H "Content-Type: application/json" -d "$1"; }
+          feeds=$(call '{"action":"signal_refresh"}' | jq -r '.feeds[]')
+          [ -n "$feeds" ] || { echo "no feeds: the function did not answer"; exit 1; }
+          fail=0
+          for f in $feeds; do
+            out=$(call "{\"action\":\"signal_refresh\",\"feed\":\"$f\"}")
+            echo "$f: $out"
+            echo "$out" | jq -e '.kept != null' > /dev/null || fail=$((fail+1))
+          done
+          # A feed down for a night is normal; all of them is not.
+          [ "$fail" -lt "$(echo $feeds | wc -w)" ] || { echo "every feed failed"; exit 1; }
+      - name: Companies in the news become needs
+        run: |
+          curl -sS -f -m 120 -X POST "$SUPABASE_URL/rest/v1/rpc/refresh_needs" \
+            -H "Authorization: Bearer $KEY" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}'
