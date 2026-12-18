@@ -2060,7 +2060,7 @@ async function handle(req: Request): Promise<Response> {
         const kind = b.source === "google" ? "google" : "linkedin";
         const str = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
         await ensureSelf(me, user);
-        const rows = await Promise.all(src.filter((c) => str(c?.name, 200)).map(async (c) => {
+        const raw = await Promise.all(src.filter((c) => str(c?.name, 200)).map(async (c) => {
           const emails = (Array.isArray(c.emails) ? c.emails : []).map((e: unknown) => str(e, 200).toLowerCase()).filter((e: string) => e.includes("@")).slice(0, 5);
           const linkedin = /^https?:\/\//.test(str(c.linkedin, 300)) ? str(c.linkedin, 300) : "";
           const name = str(c.name, 200), org = str(c.org, 200), title = str(c.title, 200);
@@ -2068,6 +2068,8 @@ async function handle(req: Request): Promise<Response> {
           const last = c.last_contact && !isNaN(Date.parse(c.last_contact)) ? new Date(c.last_contact).toISOString() : null;
           return { id: await keyUuid(`${user}|${key}`), name, org, title, emails, linkedin, key, last };
         }));
+        // One row per person: an export that lists someone twice must not fail the batch (Postgres 21000).
+        const rows = [...new Map(raw.map((r) => [r.id, r])).values()];
         await chunked(rows, 500, async (part) => ok(await me.from("person").upsert(part.map((r) =>
           ({ id: r.id, seeker_id: user, name: r.name, handles: { key: r.key, emails: r.emails, linkedin: r.linkedin, title: r.title } })), { onConflict: "id" })));
         const names = [...new Set(rows.map((r) => r.org).filter(Boolean))];
