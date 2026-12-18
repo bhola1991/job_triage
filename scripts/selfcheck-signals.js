@@ -36,6 +36,7 @@ const NOW = Date.UTC(2026, 11, 18), ago = (d) => new Date(NOW - d * 864e5).toISO
   ] }, items);
   ok(ev.length === 1 && ev[0].url === 'https://news.example.com/a', 'events: one per article; an index we never sent and an unknown event are dropped');
   ok(ev[0].published === '2026-12-16' && ev[0].title.startsWith('Zeta'), 'events: link, title and date come from the article, not the model');
+  ok(S.cleanEvents({ e: [{ i: 9, company: 'Ghost Ltd', sector: 'SaaS & AI', event: 'funding' }] }, items).length === 0, 'events: an article number we never sent is dropped, not matched to another article');
   ok(S.cleanEvents({ e: [{ i: 0, company: 'X', sector: 'Nope', event: 'launch' }] }, items)[0].sector === 'Other', 'events: an unknown sector becomes Other');
 
   const sig = [
