@@ -2145,13 +2145,14 @@ async function peopleRun(label, fn){
   try{ await fn(); }catch(e){ PEOPLE.err=e.message||String(e); }
   PEOPLE.busy=''; render();
 }
-const peopleLoad = () => peopleRun('Loading your people…', async()=>{ PEOPLE.leads=(await hosted('paths_list',{})).leads||[]; });
+const peopleLoad = () => peopleRun('Loading your people…', async()=>{ const r=await hosted('paths_list',{}); PEOPLE.leads=r.leads||[]; PEOPLE.contacts=r.contacts||{}; });
 // Contacts go to the server as they were read here: LinkedIn from the connections
 // this browser already holds (parseConnections / importArchive), Google from its CSV.
 const peopleImport = (source, contacts) => peopleRun('Adding your contacts…', async()=>{
   if(!contacts.length) throw new Error(source==='google' ? 'That file has no contacts in it.' : 'Add your LinkedIn data first (You, or setup).');
   const r=await hosted('paths_import',{ source, contacts:contacts.slice(0,5000) });
   PEOPLE.err=`Added ${r.people} people at ${r.orgs} companies. Now find your ten.`;
+  (PEOPLE.contacts||={})[source]=((PEOPLE.contacts[source])||0)+r.people;
 });
 // Paths first (server), then fit with the existing scorer, then the ten.
 async function findCore(place){
@@ -2175,7 +2176,7 @@ const stPath = l => `<div class="st-path"><span class="st-chip">You</span>${(l.s
   `<i>→</i><span class="st-chip ${s.state==='warm'?'st-g':s.state==='weak'?'st-y':''}">${esc(s.person?s.person.name:'someone there')}</span>`).join('')}</div>`;
 const stIsPerson = l => !l.cold && !!leadWho(l);
 function storyWhere(p){
-  const prof=(p&&p.profile)||{}, conns=loadConns().length, place=prof.place||'';
+  const prof=(p&&p.profile)||{}, conns=loadConns().length, place=prof.place||'', google=(PEOPLE.contacts||{}).google||0;
   const home=STORY_PLACES.some(x=>String(prof.location||'').toLowerCase().includes(x.toLowerCase())) ? '' : prof.location;
   const opts=[...new Set([home, ...STORY_PLACES].filter(Boolean))].slice(0,6);
   return `<p class="st-eb">Job Triage</p><h1 class="st-h">Who should you talk to?</h1>
@@ -2183,9 +2184,10 @@ function storyWhere(p){
     <div class="st-tile st-w"><p class="st-eb">Your info</p>
       <p>${p&&p.raw?'✓ CV read'+(prof.headline?`: ${esc(prof.headline)}`:''):'Start with your CV: what you have done decides who needs you.'}</p>
       <p>${conns?`✓ LinkedIn: ${conns} connections`:'LinkedIn not added yet'}</p>
+      ${google?`<p>✓ Google Contacts: ${google} people</p>`:''}
       <div class="st-row"><label class="st-chip${p&&p.raw?'':' st-on'}">${p&&p.raw?'Replace CV':'Add your CV'}<input type="file" id="stCv" accept=".pdf,.txt,.md,text/plain,application/pdf" hidden></label>
         <button class="st-chip" id="stConns">${conns?'Add LinkedIn again':'Add your LinkedIn data'}</button>
-        <label class="st-chip">Add Google Contacts<input type="file" id="pplGoogle" accept=".csv,text/csv" hidden></label>
+        ${google?'':`<label class="st-chip">Add Google Contacts<input type="file" id="pplGoogle" accept=".csv,text/csv" hidden></label>`}
         <input type="file" id="stConnFile" accept=".zip,.csv" hidden></div></div>
     <h2 class="st-h2">Where do you want to work?</h2>
     <input class="st-in" id="stPlace" value="${esc(place)}" placeholder="A city, or Remote" autocomplete="address-level2">
@@ -2853,7 +2855,7 @@ async function afterAuth(){
      in a moment ago, and carried into another account they would make the next
      save look like a mass deletion. */
   DB={profiles:{},current:null}; LAST_SAVED=null; PROFILE_IDS={}; MIGRATED=false;
-  Object.assign(PEOPLE, { leads:null, sel:null, dossier:{}, draft:{}, busy:'', err:'', edit:false, changed:null });
+  Object.assign(PEOPLE, { leads:null, sel:null, dossier:{}, draft:{}, busy:'', err:'', edit:false, changed:null, contacts:{} });
   if(cloudNow()) splash('Loading your account\u2026');
   try{ await afterAuthInner(); }
   catch(e){

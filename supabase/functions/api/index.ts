@@ -2136,8 +2136,13 @@ async function handle(req: Request): Promise<Response> {
         return json({ leads: await listLeads(me, user) });
       }
 
-      case "paths_list":
-        return json({ leads: await listLeads(me, user) });
+      // With how many contacts came from each source, so screen 1 offers only what is not added yet.
+      case "paths_list": {
+        const added = async (kind: string) => (await me.from("link").select("id", { count: "exact", head: true })
+          .eq("seeker_id", user).eq("from_person", user).eq("kind", kind)).count || 0;
+        const [leads, google, linkedin] = await Promise.all([listLeads(me, user), added("google"), added("linkedin")]);
+        return json({ leads, contacts: { google, linkedin } });
+      }
 
       // Research for one lead: what the company is hiring for and why now, who
       // the person is relative to it, and a channel. A metered flash call.
