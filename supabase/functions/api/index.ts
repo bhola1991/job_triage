@@ -17,6 +17,7 @@ import { JUDGE_EXEMPLAR_CAP, judge } from "../_shared/judge.ts";
 // unpdf wraps pdf.js for serverless runtimes and has no dependencies of its own.
 import { extractText, getDocumentProxy } from "npm:unpdf@1.8.1";
 // The rules a closing date must pass; the same rules as index.html's, tested side by side.
+import { FLOOR as PATHS_FLOOR, findPaths, isRepeatMessage, linkStrength, nextTask, placeMatch, rankLeads } from "../../../src/paths.mjs";
 import { closedOk as examClosedOk, dateOk as examDateOk, dateWindows as examWindows, daysTo as examDaysTo } from "../_shared/deadline.js";
 
 // Prices are server-side only; the browser sends just the pack id. paise: ₹1 = 100.
@@ -1167,6 +1168,190 @@ async function anonAllowed(req: Request) {
   return true;
 }
 
+/* One DeepSeek call, metered: spend first, refund on no answer, a truncated
+   answer or any throw, a ledger row on success. The `llm` action and
+   paths_dossier both go through here. */
+async function llmText(user: string, prompt: string, tier: string, maxTokens: number, searchId?: Any) {
+  tier = LLM_MODELS[tier] ? tier : "pro";
+  const model = LLM_MODELS[tier];
+  const cost = LLM_COST[tier] ?? LLM_COST.pro;
+  /* Reasoning on the pro tier only, and it has to be conditional rather
+     than always-on. Reasoning tokens come out of the same max_tokens
+     budget as the answer, so a flash batch of twelve jobs plus high
+     effort overruns LLM_TOK_CAP, finish_reason comes back "length", and
+     the refund below throws the whole batch away unscored -- twelve rows
+     at a time, with no ledger row to show for it because the refund
+     happens before logUsage. That is what the bulk search path was
+     quietly losing.
+
+     flash is only ever asked for a score against a fixed rubric, which is
+     the one job reasoning does not help with. pro answers the questions
+     anybody reads, and keeps it. */
+  const think = model === LLM_MODELS.pro;
+  const s = await spend("spend_llm", { p_user: user, p_n: cost });
+  try {
+    const r = await fetch("https://api.deepseek.com/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + secret("DEEPSEEK_API_KEY") },
+      body: JSON.stringify({
+        model,
+        ...(think ? { reasoning_effort: "high", thinking: { type: "enabled" } } : {}),
+        max_tokens: Math.min(maxTokens || LLM_TOK_CAP, LLM_TOK_CAP),
+        messages: [{ role: "user", content: prompt }],
+      }),
+    }).catch(() => null);
+    // A truncated or non-JSON 200 rejected here, after the credit was
+    // taken, and the outer handler refunds nothing -- so it fell through to
+    // "Server error" having charged for nothing. Fail soft into the !text
+    // branch below, which refunds.
+    const d = r && r.ok ? await r.json().catch(() => null) : null;
+    const text = (d?.choices?.[0]?.message?.content || "").trim();
+    if (!text) {                       // their call failed, so it shouldn't cost them
+      await refund(user, s, "llm", cost, `${model}: no answer`, searchId);
+      throw new Http(502, "The model didn't answer. No credit was used — try again.");
+    }
+    // Hit the ceiling: the reply is real but cut off mid-token, so its JSON
+    // will not parse and the caller keeps the batch unscored. That is the
+    // same worthless outcome as no answer at all, and it used to be the
+    // expensive one -- 200 OK, credit kept, nothing scored, and the only
+    // trace a grabJSON throw in the browser. Refund it and say so.
+    if (d?.choices?.[0]?.finish_reason === "length") {
+      await refund(user, s, "llm", cost, `${model}: truncated at ${LLM_TOK_CAP} tokens`, searchId);
+      throw new Http(502, `The model ran past its ${LLM_TOK_CAP}-token ceiling and the answer was cut off. No credit was used — try again, or score fewer jobs at once.`);
+    }
+    // DeepSeek reports cached prompt tokens separately; they're what a stable prompt start saves.
+    const u = d.usage || {}, cached = u.prompt_cache_hit_tokens || 0, tin = u.prompt_tokens || 0, tout = u.completion_tokens || 0;
+    // No price for a model is a gap in the table above, not a reason to fail
+    // a call the user already paid a credit for: record the tokens with a
+    // null ₹ so the hole is visible in the ledger instead of being filled
+    // with another model's rate.
+    const px = DEEPSEEK_USD_PER_M[model];
+    // source stays "deepseek" so source_yield keeps one row for it rather
+    // than one per tier; which model ran goes in note, which is otherwise
+    // only written on error rows and is free here. A real `model` column
+    // would be cleaner, but adding one means logUsage inserts a column a
+    // not-yet-migrated database does not have -- and logUsage swallows its
+    // own errors, so the ledger would stop recording llm calls silently.
+    await logUsage([{ user_id: user, search_id: /^[0-9a-f-]{36}$/i.test(String(searchId)) ? searchId : null,
+      kind: "llm", source: "deepseek", units: 1, tokens_in: tin, tokens_cached: cached, tokens_out: tout, note: model,
+      cost_inr: px ? inr(((tin - cached) * px.in + cached * px.in_cached + tout * px.out) / 1e6) : null }]);
+    // The model goes back to the caller so a scored row can say which one
+    // produced it. Nothing could before: usage_events.note had the model,
+    // public.jobs had the score, and no column joined them -- so "is pro
+    // worth 4.9x flash" was unanswerable from the data we were collecting.
+    return { text, model, s };
+  } catch (e) {
+    // Anything that throws after the credit was taken has to put it back.
+    // The outer handler collapses a non-Http error into "Server error" and
+    // refunds nothing, so an unexpected failure here used to be charged
+    // for silently. The Http paths above refund themselves, so they are
+    // deliberately left alone.
+    if (!(e instanceof Http)) await refund(user, s, "llm", cost, `${model}: ${String((e as Error)?.message || e).slice(0, 120)}`, searchId);
+    throw e;
+  }
+}
+/* ── Paths to people (2026-12-14) ─────────────────────────────────────────────
+   The tables are in supabase/migrations/20261214_01_paths.sql, the logic in
+   src/paths.mjs (shared with the app). Every read and write here goes through
+   the caller's own client (`me`), so RLS is the check; the one exception is
+   orgs_for(), because organisation is shared and only the service role writes it.
+   The seeker writes every message. The dossier's model call returns research
+   and a channel, never text to send. */
+const PATHS_MAX_IMPORT = 5000;
+const PATHS_MAX_FITS = MAX_JUDGE_BATCH;     // the client judges one batch of candidates
+const PATHS_NEED_DAYS = 30;                 // a need not seen in a month is stale
+const PATHS_CHANNELS = ["email", "linkedin", "phone", "in_person"];
+const PATHS_OUTCOMES = ["replied", "no_reply", "not_now"];
+
+// A stable id for one of the seeker's contacts, so a re-import updates instead of duplicating.
+async function keyUuid(s: string) {
+  const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))].slice(0, 16);
+  h[6] = (h[6] & 0x0f) | 0x50; h[8] = (h[8] & 0x3f) | 0x80;
+  const x = h.map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+// PostgREST pages at 1000 rows; read them all.
+async function allRows(q: () => Any): Promise<Any[]> {
+  const out: Any[] = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await q().range(i, i + 999);
+    if (error) throw error;
+    out.push(...(data || []));
+    if (!data || data.length < 1000) return out;
+  }
+}
+async function chunked<T>(xs: T[], n: number, fn: (part: T[]) => Promise<unknown>) {
+  for (let i = 0; i < xs.length; i += n) await fn(xs.slice(i, i + n));
+}
+const ok = <T>(r: { data: T; error: unknown }) => { if (r.error) throw r.error; return r.data; };
+// The seeker's own person row: id = their auth uid, so a path starts at `user`.
+async function ensureSelf(me: Any, user: string) {
+  ok(await me.from("person").upsert({ id: user, seeker_id: user, name: "me", handles: { key: "self" } },
+    { onConflict: "id", ignoreDuplicates: true }));
+}
+async function pathGraph(me: Any, user: string, needIds?: string[]) {
+  const since = new Date(Date.now() - PATHS_NEED_DAYS * 864e5).toISOString();
+  const links = await allRows(() => me.from("link").select("id,from_person,to_person,kind,strength,last_contact").eq("seeker_id", user).order("id"));
+  const affiliations = await allRows(() => me.from("affiliation").select("person_id,org_id").order("person_id").order("org_id"));
+  const needs = needIds
+    ? ok(await me.from("need").select("id,org_id,owner_person_id").in("id", needIds)) as Any[]
+    : await allRows(() => me.from("need").select("id,org_id,owner_person_id").gte("seen_at", since).order("id"));
+  return { links, affiliations, needs, paths: (findPaths as Any)({ seekerPersonId: user, links, affiliations, needs }) as Any[] };
+}
+// Leads as the app shows them: company facts, each hop's person, the open task
+// and whom it is to, and every message already written on this lead.
+async function hydrateLeads(me: Any, user: string, leads: Any[]) {
+  if (!leads.length) return [];
+  const ids = leads.map((l) => l.id);
+  const needs = ok(await me.from("need").select("id,org_id,owner_person_id,signal,source_url").in("id", leads.map((l) => l.need_id))) as Any[];
+  const orgs = ok(await me.from("organisation").select("id,company_key,kind").in("id", needs.map((n) => n.org_id))) as Any[];
+  const stats = ok(await me.from("company_stats").select("company_key,name,open_roles,new_7d,new_30d,days_open,titles,cities")
+    .in("company_key", orgs.map((o) => o.company_key))) as Any[];
+  const steps = ok(await me.from("path_step").select("lead_id,position,link_id,state").in("lead_id", ids).order("position")) as Any[];
+  const linkIds = [...new Set(steps.map((s) => s.link_id).filter(Boolean))];
+  const links = linkIds.length ? ok(await me.from("link").select("id,from_person,to_person,kind,strength,last_contact").in("id", linkIds)) as Any[] : [];
+  const tasks = ok(await me.from("task").select("id,lead_id,position,kind,channel,status").in("lead_id", ids)) as Any[];
+  const msgs = tasks.length ? ok(await me.from("message").select("id,task_id,to_person_id,channel,body,sent_at,replied")
+    .in("task_id", tasks.map((t) => t.id)).order("sent_at")) as Any[] : [];
+  const personIds = [...new Set([...links.flatMap((l) => [l.from_person, l.to_person]), ...needs.map((n) => n.owner_person_id)].filter(Boolean))];
+  const people = personIds.length ? ok(await me.from("person").select("id,name,handles").in("id", personIds)) as Any[] : [];
+  const by = (xs: Any[], k: string) => new Map(xs.map((x) => [x[k], x]));
+  const needBy = by(needs, "id"), orgBy = by(orgs, "id"), statBy = by(stats, "company_key"), linkBy = by(links, "id"), personBy = by(people, "id");
+  const who = (id: string | null) => {
+    const p = id && personBy.get(id);
+    return p ? { id: p.id, name: p.name, title: p.handles?.title || "", emails: p.handles?.emails || [], linkedin: p.handles?.linkedin || "" } : null;
+  };
+  return leads.map((l) => {
+    const n = needBy.get(l.need_id) || {}, o = orgBy.get(n.org_id) || {}, st = statBy.get(o.company_key) || null;
+    let cur = user;
+    const path = steps.filter((s) => s.lead_id === l.id).map((s) => {
+      const k = s.link_id && linkBy.get(s.link_id);
+      if (k) cur = k.from_person === cur ? k.to_person : k.from_person;
+      return { position: s.position, state: s.state, link_id: s.link_id, person: who(k ? cur : n.owner_person_id) };
+    });
+    const ts = tasks.filter((t) => t.lead_id === l.id), t = ts.find((x) => x.status !== "done") || null;
+    const to = t ? (t.kind === "intro_ask" ? path[t.position - 1] : path[t.position])?.person ?? null : null;
+    return { id: l.id, need_id: l.need_id, fit: l.fit, path_strength: l.path_strength, cold: l.cold,
+      company: st?.name || o.company_key || "", agency: o.kind === "agency", signal: n.signal || "", source_url: n.source_url || "", stats: st,
+      steps: path, task: t && { ...t, to }, messages: msgs.filter((m) => ts.some((x) => x.id === m.task_id)) };
+  });
+}
+async function listLeads(me: Any, user: string) {
+  const leads = await allRows(() => me.from("lead").select("id,need_id,fit,path_strength,cold").eq("seeker_id", user).order("id"));
+  return hydrateLeads(me, user, rankLeads(leads, 10));
+}
+// After the steps of a lead change: its strength, whether it is cold, its next task.
+async function settleLead(me: Any, leadId: string) {
+  const steps = ok(await me.from("path_step").select("position,link_id,state").eq("lead_id", leadId).order("position")) as Any[];
+  const linkIds = steps.map((s) => s.link_id).filter(Boolean);
+  const links = new Map((linkIds.length ? ok(await me.from("link").select("id,kind,strength,last_contact").in("id", linkIds)) as Any[] : []).map((l) => [l.id, l]));
+  const strength = steps.reduce((x, s) => x * (links.has(s.link_id) ? linkStrength({ ...links.get(s.link_id), state: s.state }) : PATHS_FLOOR), 1);
+  ok(await me.from("lead").update({ path_strength: strength, cold: steps.some((s) => !s.link_id) }).eq("id", leadId));
+  const open = ok(await me.from("task").select("id").eq("lead_id", leadId).neq("status", "done").limit(1)) as Any[];
+  const nt = nextTask(steps);
+  if (!open.length && nt) ok(await me.from("task").insert({ lead_id: leadId, position: nt.stepIndex, kind: nt.kind, channel: nt.channelHint }));
+}
+
 async function handle(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
@@ -1327,83 +1512,8 @@ async function handle(req: Request): Promise<Response> {
       case "llm": {
         const prompt = String(b.prompt || "");
         if (!prompt || prompt.length > 200_000) throw new Http(400, "bad prompt");
-        const tier = LLM_MODELS[String(b.tier || "pro")] ? String(b.tier || "pro") : "pro";
-        const model = LLM_MODELS[tier];
-        const cost = LLM_COST[tier] ?? LLM_COST.pro;
-        /* Reasoning on the pro tier only, and it has to be conditional rather
-           than always-on. Reasoning tokens come out of the same max_tokens
-           budget as the answer, so a flash batch of twelve jobs plus high
-           effort overruns LLM_TOK_CAP, finish_reason comes back "length", and
-           the refund below throws the whole batch away unscored -- twelve rows
-           at a time, with no ledger row to show for it because the refund
-           happens before logUsage. That is what the bulk search path was
-           quietly losing.
-
-           flash is only ever asked for a score against a fixed rubric, which is
-           the one job reasoning does not help with. pro answers the questions
-           anybody reads, and keeps it. */
-        const think = model === LLM_MODELS.pro;
-        const s = await spend("spend_llm", { p_user: user, p_n: cost });
-        try {
-          const r = await fetch("https://api.deepseek.com/chat/completions", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: "Bearer " + secret("DEEPSEEK_API_KEY") },
-            body: JSON.stringify({
-              model,
-              ...(think ? { reasoning_effort: "high", thinking: { type: "enabled" } } : {}),
-              max_tokens: Math.min(Number(b.max_tokens) || LLM_TOK_CAP, LLM_TOK_CAP),
-              messages: [{ role: "user", content: prompt }],
-            }),
-          }).catch(() => null);
-          // A truncated or non-JSON 200 rejected here, after the credit was
-          // taken, and the outer handler refunds nothing -- so it fell through to
-          // "Server error" having charged for nothing. Fail soft into the !text
-          // branch below, which refunds.
-          const d = r && r.ok ? await r.json().catch(() => null) : null;
-          const text = (d?.choices?.[0]?.message?.content || "").trim();
-          if (!text) {                       // their call failed, so it shouldn't cost them
-            await refund(user, s, "llm", cost, `${model}: no answer`, b.search_id);
-            throw new Http(502, "The model didn't answer. No credit was used — try again.");
-          }
-          // Hit the ceiling: the reply is real but cut off mid-token, so its JSON
-          // will not parse and the caller keeps the batch unscored. That is the
-          // same worthless outcome as no answer at all, and it used to be the
-          // expensive one -- 200 OK, credit kept, nothing scored, and the only
-          // trace a grabJSON throw in the browser. Refund it and say so.
-          if (d?.choices?.[0]?.finish_reason === "length") {
-            await refund(user, s, "llm", cost, `${model}: truncated at ${LLM_TOK_CAP} tokens`, b.search_id);
-            throw new Http(502, `The model ran past its ${LLM_TOK_CAP}-token ceiling and the answer was cut off. No credit was used — try again, or score fewer jobs at once.`);
-          }
-          // DeepSeek reports cached prompt tokens separately; they're what a stable prompt start saves.
-          const u = d.usage || {}, cached = u.prompt_cache_hit_tokens || 0, tin = u.prompt_tokens || 0, tout = u.completion_tokens || 0;
-          // No price for a model is a gap in the table above, not a reason to fail
-          // a call the user already paid a credit for: record the tokens with a
-          // null ₹ so the hole is visible in the ledger instead of being filled
-          // with another model's rate.
-          const px = DEEPSEEK_USD_PER_M[model];
-          // source stays "deepseek" so source_yield keeps one row for it rather
-          // than one per tier; which model ran goes in note, which is otherwise
-          // only written on error rows and is free here. A real `model` column
-          // would be cleaner, but adding one means logUsage inserts a column a
-          // not-yet-migrated database does not have -- and logUsage swallows its
-          // own errors, so the ledger would stop recording llm calls silently.
-          await logUsage([{ user_id: user, search_id: /^[0-9a-f-]{36}$/i.test(String(b.search_id)) ? b.search_id : null,
-            kind: "llm", source: "deepseek", units: 1, tokens_in: tin, tokens_cached: cached, tokens_out: tout, note: model,
-            cost_inr: px ? inr(((tin - cached) * px.in + cached * px.in_cached + tout * px.out) / 1e6) : null }]);
-          // The model goes back to the caller so a scored row can say which one
-          // produced it. Nothing could before: usage_events.note had the model,
-          // public.jobs had the score, and no column joined them -- so "is pro
-          // worth 4.9x flash" was unanswerable from the data we were collecting.
-          return json({ text, model, ...wallet(s) });
-        } catch (e) {
-          // Anything that throws after the credit was taken has to put it back.
-          // The outer handler collapses a non-Http error into "Server error" and
-          // refunds nothing, so an unexpected failure here used to be charged
-          // for silently. The Http paths above refund themselves, so they are
-          // deliberately left alone.
-          if (!(e instanceof Http)) await refund(user, s, "llm", cost, `${model}: ${String((e as Error)?.message || e).slice(0, 120)}`, b.search_id);
-          throw e;
-        }
+        const { text, model, s } = await llmText(user, prompt, String(b.tier || "pro"), Number(b.max_tokens), b.search_id);
+        return json({ text, model, ...wallet(s) });
       }
 
       // One job judged by TypeSafe's System One (Jev): confidence (how much of
@@ -1940,6 +2050,169 @@ async function handle(req: Request): Promise<Response> {
         // second lock rather than the only one.
         const { data: c } = await me.from("credits").select("balance").eq("user_id", user).maybeSingle();
         return json({ balance: c?.balance ?? 0 });
+      }
+
+      /* ── Paths to people. See the block above pathGraph. ──────────────── */
+      // Contacts the app already read (LinkedIn's Connections.csv, a Google
+      // Contacts export) become people, their companies, and a tie to the seeker.
+      case "paths_import": {
+        const src = Array.isArray(b.contacts) ? b.contacts.slice(0, PATHS_MAX_IMPORT) as Any[] : [];
+        const kind = b.source === "google" ? "google" : "linkedin";
+        const str = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
+        await ensureSelf(me, user);
+        const raw = await Promise.all(src.filter((c) => str(c?.name, 200)).map(async (c) => {
+          const emails = (Array.isArray(c.emails) ? c.emails : []).map((e: unknown) => str(e, 200).toLowerCase()).filter((e: string) => e.includes("@")).slice(0, 5);
+          const linkedin = /^https?:\/\//.test(str(c.linkedin, 300)) ? str(c.linkedin, 300) : "";
+          const name = str(c.name, 200), org = str(c.org, 200), title = str(c.title, 200);
+          const key = linkedin.toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/+$/, "") || emails[0] || `${name.toLowerCase()}|${org.toLowerCase()}`;
+          const last = c.last_contact && !isNaN(Date.parse(c.last_contact)) ? new Date(c.last_contact).toISOString() : null;
+          return { id: await keyUuid(`${user}|${key}`), name, org, title, emails, linkedin, key, last };
+        }));
+        // One row per person: an export that lists someone twice must not fail the batch (Postgres 21000).
+        const rows = [...new Map(raw.map((r) => [r.id, r])).values()];
+        await chunked(rows, 500, async (part) => ok(await me.from("person").upsert(part.map((r) =>
+          ({ id: r.id, seeker_id: user, name: r.name, handles: { key: r.key, emails: r.emails, linkedin: r.linkedin, title: r.title } })), { onConflict: "id" })));
+        const names = [...new Set(rows.map((r) => r.org).filter(Boolean))];
+        const orgId = new Map(names.length ? (ok(await admin.rpc("orgs_for", { names })) as Any[]).map((o) => [o.name, o.id]) : []);
+        const aff = rows.filter((r) => orgId.has(r.org)).map((r) => ({ person_id: r.id, org_id: orgId.get(r.org), role: r.title || null, source: kind }));
+        await chunked(aff, 500, async (part) => ok(await me.from("affiliation").upsert(part, { onConflict: "person_id,org_id" })));
+        // New ties only: a re-import must not undo what a logged reply taught a link.
+        await chunked(rows, 500, async (part) => ok(await me.from("link").upsert(part.map((r) =>
+          ({ seeker_id: user, from_person: user, to_person: r.id, kind, last_contact: r.last })), { onConflict: "seeker_id,from_person,to_person", ignoreDuplicates: true })));
+        return json({ people: rows.length, orgs: orgId.size });
+      }
+
+      // Needs worth judging: every one the seeker's network reaches (strongest
+      // first), then cold ones from the companies hiring hardest. The app judges
+      // these with judgeMany (the existing scorer, charged there) and sends the
+      // fits to paths_leads.
+      case "paths_find": {
+        // Only companies with roles in the place the seeker named (company_stats.cities);
+        // blank or "anywhere" keeps every one. Warm and cold alike.
+        const place = String(b.place || "").slice(0, 80);
+        const { needs, paths } = await pathGraph(me, user);
+        const needBy = new Map(needs.map((n) => [n.id, n]));
+        const orgOf = (p: Any) => needBy.get(p.needId)?.org_id;
+        const keyOf = new Map<string, string>();
+        await chunked([...new Set(paths.filter((p) => !p.cold).map(orgOf).filter(Boolean))], 200, async (ids) => {
+          for (const o of ok(await me.from("organisation").select("id,company_key").in("id", ids)) as Any[]) keyOf.set(o.id, o.company_key);
+        });
+        const citiesOf = new Map<string, string[]>();
+        await chunked([...new Set(keyOf.values())], 200, async (keys) => {
+          for (const st of ok(await me.from("company_stats").select("company_key,cities").in("company_key", keys)) as Any[]) citiesOf.set(st.company_key, st.cities);
+        });
+        const warm = paths.filter((p) => !p.cold && placeMatch(citiesOf.get(keyOf.get(orgOf(p)) as string), place))
+          .sort((x, y) => y.strength - x.strength).slice(0, PATHS_MAX_FITS);
+        // Place first, over every company: a cap before the filter dropped every small
+        // local employer (0 new this week) behind thousands of busy remote ones.
+        const busy = (await allRows(() => me.from("company_stats").select("company_key,cities").eq("is_agency", false)
+          .order("new_7d", { ascending: false }).order("open_roles", { ascending: false }).order("company_key")))
+          .filter((st) => placeMatch(st.cities, place)).slice(0, 300);
+        const rank = new Map(busy.map((st, i) => [st.company_key, i]));
+        const orgs = new Map(busy.length ? (await allRows(() => me.from("organisation").select("id,company_key").in("company_key", busy.map((st) => st.company_key)).order("id"))).map((o) => [o.id, o.company_key]) : []);
+        const cold = paths.filter((p) => p.cold && orgs.has(orgOf(p)))
+          .sort((x, y) => (rank.get(orgs.get(orgOf(x))) ?? 1e9) - (rank.get(orgs.get(orgOf(y))) ?? 1e9))
+          .slice(0, PATHS_MAX_FITS - warm.length);
+        const pick = [...warm, ...cold];
+        const info = await hydrateLeads(me, user, pick.map((p) => ({ id: p.needId, need_id: p.needId, fit: 0, path_strength: p.strength, cold: p.cold })));
+        return json({ place, candidates: info.map((x) => ({ need_id: x.need_id, company: x.company, signal: x.signal, stats: x.stats, path_strength: x.path_strength, cold: x.cold })) });
+      }
+
+      // The fits back from the scorer: rank by fit x path strength, keep the top
+      // ten as leads (paths recomputed here, not trusted from the browser),
+      // their steps, and an open task for each.
+      case "paths_leads": {
+        const fits = new Map((Array.isArray(b.fits) ? b.fits.slice(0, PATHS_MAX_FITS) as Any[] : [])
+          .filter((f) => typeof f?.need_id === "string").map((f) => [f.need_id, Math.min(1, Math.max(0, Number(f.fit) || 0))]));
+        if (!fits.size) throw new Http(400, "no fits");
+        const { paths } = await pathGraph(me, user, [...fits.keys()]);
+        const top = rankLeads(paths.map((p) => ({ ...p, fit: fits.get(p.needId), pathStrength: p.strength })), 10) as Any[];
+        const saved = ok(await me.from("lead").upsert(top.map((p) => ({ seeker_id: user, need_id: p.needId, fit: p.fit, path_strength: p.strength, cold: p.cold })),
+          { onConflict: "seeker_id,need_id" }).select("id,need_id")) as Any[];
+        const idOf = new Map(saved.map((l) => [l.need_id, l.id]));
+        ok(await me.from("path_step").delete().in("lead_id", saved.map((l) => l.id)));
+        ok(await me.from("path_step").insert(top.flatMap((p) => p.steps.map((s: Any, i: number) => ({ lead_id: idOf.get(p.needId), position: i, link_id: s.linkId, state: s.state })))));
+        for (const l of saved) await settleLead(me, l.id);
+        return json({ leads: await listLeads(me, user) });
+      }
+
+      case "paths_list":
+        return json({ leads: await listLeads(me, user) });
+
+      // Research for one lead: what the company is hiring for and why now, who
+      // the person is relative to it, and a channel. A metered flash call.
+      case "paths_dossier": {
+        const row = ok(await me.from("lead").select("id,need_id,fit,path_strength,cold").eq("id", String(b.lead_id || "")).maybeSingle());
+        if (!row) throw new Http(404, "lead not found");
+        const [lead] = await hydrateLeads(me, user, [row]);
+        const to = lead.task?.to;
+        // Facts only, and no names: the model needs the role, not the person.
+        const facts = { company: lead.company, agency: lead.agency, hiring: lead.signal, stats: lead.stats,
+          contact: to ? { title: to.title || "unknown", has_email: !!to.emails.length, has_linkedin: !!to.linkedin } : null,
+          task: lead.task?.kind || null, hops: lead.steps.map((s: Any) => ({ state: s.state, title: s.person?.title || null })) };
+        const prompt = `You prepare research notes for a job seeker about one company and one contact.
+
+RULE: return research only. Do NOT write, draft, outline or suggest any message, opener, greeting, subject line, template, example wording, or sentence the seeker could send or adapt. The seeker writes every message in their own voice. If you are tempted to suggest wording, leave it out.
+
+Use only the facts below; do not invent facts. Reply with JSON only:
+{"company":"2-4 sentences: what this company appears to be hiring for and why now","person":"1-2 sentences: who the contact is relative to this hiring, or 'unknown'","ties":"1 sentence: how the seeker is connected (the hops), or 'no shared ties yet'","channel":"one of ${PATHS_CHANNELS.join("|")}","channel_reason":"one sentence on why that channel"}
+
+Facts: ${JSON.stringify(facts)}`;
+        const { text, s } = await llmText(user, prompt, "flash", 2000)   // 800 ran out on a real dossier (2026-12-18), refunded but failed;
+        let d: Any = {};
+        try { d = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); } catch { /* fall through to the deterministic parts */ }
+        const s2 = (v: unknown) => String(v ?? "").slice(0, 800);
+        const channel = PATHS_CHANNELS.includes(d.channel) ? d.channel : (to?.emails?.length ? "email" : lead.task?.channel || "linkedin");
+        return json({ lead, dossier: { company: s2(d.company), person: s2(d.person), ties: s2(d.ties), channel, channel_reason: s2(d.channel_reason) }, ...wallet(s) });
+      }
+
+      // A message the seeker wrote and sent themselves. Stored, never generated.
+      case "paths_message": {
+        const body = String(b.body || "").trim();
+        if (!body || body.length > 10000) throw new Http(400, "write the message first");
+        const task = ok(await me.from("task").select("id,lead_id").eq("id", String(b.task_id || "")).maybeSingle());
+        if (!task) throw new Http(404, "task not found");
+        const to = b.to_person_id ? String(b.to_person_id) : null;
+        if (to && !ok(await me.from("person").select("id").eq("id", to).eq("seeker_id", user).maybeSingle())) throw new Http(400, "unknown person");
+        const before = to ? ok(await me.from("message").select("to_person_id,body").eq("to_person_id", to)) as Any[] : [];
+        if (!b.confirm_repeat && isRepeatMessage(before, to, body)) return json({ repeat: true });
+        const channel = PATHS_CHANNELS.includes(b.channel) ? b.channel : null;
+        const m = ok(await me.from("message").insert({ task_id: task.id, to_person_id: to, channel, body }).select("id,task_id,to_person_id,channel,body,sent_at,replied").single());
+        ok(await me.from("task").update({ status: "sent" }).eq("id", task.id));
+        return json({ message: m });
+      }
+
+      // What came of it, in the seeker's words: closes the task, moves the step
+      // (a reply makes it warm and refreshes the tie; anything else, weak), and
+      // opens the next task on the path.
+      case "paths_log": {
+        const tldr = String(b.tldr || "").trim(), outcome = String(b.outcome || "");
+        if (!tldr || tldr.length > 2000) throw new Http(400, "a line on what happened");
+        if (!PATHS_OUTCOMES.includes(outcome)) throw new Http(400, "bad outcome");
+        const task = ok(await me.from("task").select("id,lead_id,position").eq("id", String(b.task_id || "")).maybeSingle()) as Any;
+        if (!task) throw new Http(404, "task not found");
+        ok(await me.from("log_entry").insert({ task_id: task.id, tldr, outcome }));
+        const replied = outcome === "replied", now = new Date().toISOString();
+        const step = ok(await me.from("path_step").select("link_id").eq("lead_id", task.lead_id).eq("position", task.position).maybeSingle()) as Any;
+        let linkId = step?.link_id ?? null;
+        if (replied) {
+          ok(await me.from("message").update({ replied: true }).eq("task_id", task.id));
+          if (linkId) ok(await me.from("link").update({ strength: 1, last_contact: now }).eq("id", linkId));
+          else {
+            // A cold step answered: the person written to is now a real tie.
+            const [m] = ok(await me.from("message").select("to_person_id").eq("task_id", task.id).not("to_person_id", "is", null).limit(1)) as Any[];
+            if (m) {
+              await ensureSelf(me, user);
+              linkId = (ok(await me.from("link").upsert({ seeker_id: user, from_person: user, to_person: m.to_person_id, kind: "reached", strength: 1, last_contact: now },
+                { onConflict: "seeker_id,from_person,to_person" }).select("id").single()) as Any).id;
+            }
+          }
+        }
+        if (step) ok(await me.from("path_step").update({ state: replied ? "warm" : "weak", link_id: linkId }).eq("lead_id", task.lead_id).eq("position", task.position));
+        ok(await me.from("task").update({ status: "done" }).eq("id", task.id));
+        await settleLead(me, task.lead_id);
+        const row = ok(await me.from("lead").select("id,need_id,fit,path_strength,cold").eq("id", task.lead_id).single());
+        return json({ lead: (await hydrateLeads(me, user, [row]))[0] });
       }
     }
     throw new Http(400, "unknown action");

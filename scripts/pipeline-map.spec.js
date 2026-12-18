@@ -582,6 +582,18 @@ module.exports = {
      needs a reason: "we forgot" and "it does not belong" must not look alike. */
   outOfScope: {
     'schema.sql objects': {
+      'public.person': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.organisation': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.affiliation': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.link': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.need': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.lead': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.path_step': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.task': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.message': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.log_entry': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.orgs_for': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'public.refresh_needs': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
       'public.company_key': 'the spelling rule inside company_stats (st.cos), not a step of its own',
       'public.refresh_company_stats': 'the nightly rebuild of company_stats (st.cos), drawn as its two incoming edges',
       'public.company_stats_for': 'the app\u2019s read of company_stats (st.cos); it changes nothing',
@@ -595,6 +607,15 @@ module.exports = {
       'public.activity': 'what a beta tester did in the app, read only by scripts/insights.js; not a job arriving',
       'public.inbound_mail': 'after the application, like the Applied review banner below. It will need a real node the day it writes jobs.stage for anyone: src/reply-match.mjs decides, nothing deployed applies the decision yet, and until something does there is no edge to draw.',
     },
+    'edge-function actions': {
+      'paths_import': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'paths_find': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'paths_leads': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'paths_list': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'paths_dossier': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'paths_message': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+      'paths_log': 'paths to people (20261214_01_paths.sql, src/paths.mjs): who the seeker knows and who is hiring, after the job pipeline; nothing here acquires or scores a posting',
+    },
     'billing.sql objects': {
       'public.set_tester': 'marks an account as a beta tester from the SQL editor; decides what the app shows, never what a job does',
     },
@@ -607,6 +628,7 @@ module.exports = {
       'be found': 'advice on the person\'s own Naukri and LinkedIn profiles, read off the corpus; nothing here acquires, scores or stores a job',
       'colour': 'CSS tokens — see CLAUDE.md, not this map',
       'the queue': 'CSS',
+      'The story (2026-12-18)': 'CSS for the four story screens (where, who to talk to, one company, after you talk); the data they show is the paths_* actions',
       'one job, opened': 'CSS',
       'the decision pane': 'CSS — where jobDetail is docked, not what reaches it',
       'one column of work': 'CSS — the layout that stopped giving the supply-side controls a permanent column; the controls themselves are unchanged and still on the map',
