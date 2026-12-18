@@ -20,18 +20,6 @@
 
 module.exports = {
   constants: [
-    { name: 'MAX_AGE_DAYS',        file: 'index.html' },
-    { name: 'MIN_FIT',             file: 'index.html' },
-    { name: 'SCORE_BATCH',         file: 'index.html' },
-    { name: 'AUTO_MAX',            file: 'index.html' },
-    { name: 'KEEP_TOP',            file: 'index.html' },
-    { name: 'KEEP_UNTOUCHED_DAYS', file: 'index.html' },
-    { name: 'FOLLOWUP_DAYS',       file: 'index.html' },
-    { name: 'LIST_CAP',            file: 'index.html' },
-    { name: 'WORK_FIT',            file: 'index.html' },
-    { name: 'STRONG_FIT',          file: 'index.html' },
-    { name: 'STRONG_REACH',        file: 'index.html' },
-    { name: 'CLOSING_DAYS',        file: 'index.html' },
     { name: 'TOK_CAP',             file: 'index.html' },
     { name: 'COST', file: 'supabase/functions/api/index.ts', object: true },
     { name: 'LLM_COST', file: 'supabase/functions/api/index.ts', object: true },
@@ -39,10 +27,8 @@ module.exports = {
     { name: 'DS_MODELS',  file: 'index.html',                        strings: true },
     { name: 'LLM_MODELS', file: 'supabase/functions/api/index.ts',   strings: true },
     { name: 'FLAG_P',     file: 'index.html' },
-    { name: 'SPAN_FLOOR', file: 'index.html' },
     { name: 'JUDGE_BATCH',     file: 'index.html' },
     { name: 'MAX_JUDGE_BATCH', file: 'supabase/functions/api/index.ts' },
-    { name: 'FLAG_CODES',       file: 'index.html',                          keys:  true },
     { name: 'JUDGE_FLAG_CODES', file: 'supabase/functions/_shared/judge.ts', array: true },
     { name: 'FIT_W',            file: 'index.html',                          keys:  true },
     { name: 'JUDGE_SCORE_DIMS', file: 'supabase/functions/_shared/judge.ts', array: true },
@@ -77,14 +63,6 @@ module.exports = {
            '        catches that by design, so the symptom is not an error but flags quietly missing\n' +
            '        from every row. If the server number is the larger one its ceiling is dead.' },
 
-    { equal: ['FLAG_CODES', 'JUDGE_FLAG_CODES'],
-      why: 'The ten flag codes are written out twice: as keys in index.html, which decides what\n' +
-           '        DeepSeek may return and how each one is spelled in the UI, and as an array in\n' +
-           '        judge.ts, which decides what Jev is actually asked. Adding a code to one only is\n' +
-           '        silent in both directions -- a flag the model can raise that is never judged, or a\n' +
-           '        judgement whose answer nothing reads. Neither errors; both just quietly do less\n' +
-           '        than they look like they do.' },
-
     { equal: ['FIT_W', 'JUDGE_SCORE_DIMS'],
       why: 'The same pairing as FLAG_CODES, for the scores: judge.ts decides which Score\n' +
            '        questions Jev is asked, and FIT_W in index.html decides which answers are composed\n' +
@@ -97,9 +75,6 @@ module.exports = {
   ],
 
   diagrams: [
-    { id: 'arrival', file: 'JT Intake', title: 'Intake — the seven doors',
-      intro: 'Every way a job can enter, and the one that does not go through the front.',
-      neighbours: ['JT Board Search', 'JT Scoring', 'JT Storage'] },
     { id: 'board', file: 'JT Board Search', title: 'Board search — the long path',
       intro: 'From the click to the first saved row: query building, the free triage, and what gets thrown away before anything is paid for.',
       neighbours: ['JT Edge Function', 'JT Scoring', 'JT Storage'] },
@@ -111,96 +86,21 @@ module.exports = {
       neighbours: ['JT Credits', 'JT Storage'] },
     { id: 'storage', file: 'JT Storage', title: 'Storage and sync',
       intro: 'Where a job actually lives: one row per job, last writer wins within a row \u2014 and the blob it used to live in, still written, no longer read.',
-      neighbours: ['JT Render', 'JT Corpus'] },
+      neighbours: ['JT Corpus'] },
     { id: 'corpus', file: 'JT Corpus', title: 'The corpus \u2014 where the free rows come from',
       intro: 'The half of the system that runs on nobody\u2019s behalf. No user triggers it, no credit is spent in it, and the rows it produces are shared: a nightly crawl of what the boards publish themselves, and the set difference that decides what is still real.',
       neighbours: ['JT Storage', 'JT Edge Function'] },
     { id: 'credits', file: 'JT Credits', title: 'Credits and the ledger',
       intro: 'Three places money is spent, four places it comes back, and what the usage ledger records about each.',
       neighbours: ['JT Edge Function'] },
-    { id: 'render', file: 'JT Render', title: 'Render — the colour law',
-      intro: 'How a scored job becomes one row with at most one instruction on it.',
-      neighbours: ['JT Intake'] },
   ],
 
   nodes: {
     /* ── intake ─────────────────────────────────────────────────────────── */
-    'in.boards':  { diagram: 'arrival', group: 'the seven doors', kind: 'entry', label: 'runBoards — the free pass',
-      anchor: { file: 'index.html', fn: 'runBoards' }, section: "board search: every source's results, scored, 50+ kept",
-      note: 'The only door that scores on the way in. Everything it keeps is already judged. Since c4ba75d it STOPS after the corpus: index_search is free, so this adds what it found, says so, and offers the paid boards as their own action. Before that both ran in one click and nobody ever saw the free answer before 25 credits had been committed to fetching more -- a preview you cannot act on is not a preview.' },
-    'in.paid':    { diagram: 'arrival', group: 'the seven doors', kind: 'credit', label: 'runPaidBoards — {COST.boardSearch} credits, on its own button',
-      anchor: { file: 'index.html', fn: 'runPaidBoards' }, section: "board search: every source's results, scored, 50+ kept",
-      note: 'Everything that used to be the second half of runBoards, unchanged, reached only from the offer the free pass leaves behind. PAID_OFFER carries the titles, window and place the free pass used, rather than recomputing them: a second click must search what the first one searched, or the free pass was a preview of nothing.' },
-    'in.ats':     { diagram: 'arrival', group: 'the seven doors', kind: 'entry', label: 'runAts — pull a company feed',
-      anchor: { file: 'index.html', fn: 'runAts' }, section: "board search: every source's results, scored, 50+ kept",
-      note: 'No URL check, no age cut, no fit cut — an ATS feed is trusted.' },
-    'in.suggest': { diagram: 'arrival', group: 'the seven doors', kind: 'entry', label: 'addSuggested — companies the model named',
-      anchor: { file: 'index.html', fn: 'addSuggested' }, section: 'company discovery',
-      note: 'Adds cold rows first, then optionally promotes any that are hiring.' },
-    'in.csv':     { diagram: 'arrival', group: 'the seven doors', kind: 'entry', label: 'onCsv — import a spreadsheet',
-      anchor: { file: 'index.html', fn: 'onCsv' }, section: 'shared bits',
-      note: 'Scrubs the jobs-template.csv example rows before they can cost an LLM call.' },
-    'in.paste':   { diagram: 'arrival', group: 'the seven doors', kind: 'entry', label: 'pasteJobDialog — add by hand',
-      anchor: { file: 'index.html', fn: 'pasteJobDialog' }, section: 'shared bits',
-      note: 'Trusted like a CSV row: no URL check, no age cut. A human typed it, so it is not guessed at.' },
-    'in.cold':    { diagram: 'arrival', group: 'the seven doors', kind: 'entry', label: 'coldDialog — add a cold target',
-      anchor: { file: 'index.html', fn: 'coldDialog' }, section: 'cold target',
-      note: 'A company with no posting behind it. Enters as channel=cold, which is why a cold row has no posting date to age out.' },
-    'in.backup':  { diagram: 'arrival', group: 'the seven doors', kind: 'entry', label: 'importBackup — restore a backup',
-      anchor: { file: 'index.html', fn: 'importBackup' }, section: 'backup, restore, and sharing',
-      note: 'The odd one out: swaps DB.profiles wholesale and never touches addJobs, keyOf or scoring. Restored jobs keep whatever scores they already had.' },
-
-    'in.addJobs': { diagram: 'arrival', group: 'the funnel', kind: 'sync', label: 'addJobs — the one way in',
-      anchor: { file: 'index.html', fn: 'addJobs' }, section: 'jobs', body: '74c00f',
-      note: 'Six of the seven doors end here. Rejects empty titles and anything already seen.' },
-    'in.keyOf':   { diagram: 'arrival', group: 'the funnel', kind: 'sync', label: 'keyOf — identity',
-      anchor: { file: 'index.html', fn: 'keyOf' }, section: 'jobs', body: '176128',
-      note: 'URL lowercased if there is one, else title|company|location. This is what "already seen" means.' },
-    'in.auto':    { diagram: 'arrival', group: 'the funnel', kind: 'sync', label: 'autoScore — refuses above {AUTO_MAX}',
-      anchor: { file: 'index.html', fn: 'autoScore' }, section: 'auto-scoring', body: 'a6f505',
-      note: 'Every door except board search ends here. The {AUTO_MAX} cap is what stops a 400-row CSV silently starting a long paid run.' },
-
     /* ── board search ───────────────────────────────────────────────────── */
-    'bd.portals':  { diagram: 'board', group: 'build the queries', kind: 'sync', label: 'portalsFor',
-      anchor: { file: 'index.html', const: 'portalsFor' }, section: 'Apify: board search via Google' },
-    'bd.queries':  { diagram: 'board', group: 'build the queries', kind: 'sync', label: 'buildBoardQueries',
-      anchor: { file: 'index.html', fn: 'buildBoardQueries' }, section: 'Apify: board search via Google',
-      note: 'Up to 14 Google site: queries. Binds location as "(place OR remote)" on portals only.' },
-    'bd.live':     { diagram: 'board', group: 'build the queries', kind: 'sync', label: 'liveBoard — running tally',
-      anchor: { file: 'index.html', fn: 'liveBoard' }, section: "board search: every source's results, scored, 50+ kept",
-      note: 'Holds the per-origin ledger that becomes the usage report: found, unique_new, kept, exclusive.' },
-    'bd.branch':   { diagram: 'board', group: 'build the queries', kind: 'branch', label: 'own Apify token?',
-      anchor: { file: 'index.html', re: 'if\\(!ownApify\\(\\) && cloudNow\\(\\)\\)\\{' },
-      note: 'Hosted: every source at once, one charge. Own token: a single Google run, no charge.' },
     'bd.hosted':   { diagram: 'board', group: 'build the queries', kind: 'net', label: "hosted('board_search')",
       anchor: { file: 'index.html', fn: 'hosted' }, section: 'Credits',
       note: 'Unwraps the edge-function error body. NEEDCREDITS is the one case that opens a dialog rather than throwing a message.' },
-
-    'bd.filter':   { diagram: 'board', group: 'free triage — before anything is paid for', kind: 'sync', label: 'boardFilter',
-      anchor: { file: 'index.html', fn: 'boardFilter' }, section: "board search: every source's results, scored, 50+ kept", body: '35e648',
-      note: 'Three counters, nothing else. There is deliberately no title-word filter -- it threw away half of real searches, and every job is scored against the CV anyway. Dedupes on keyOf plus tcKey(), the shared title+company identity: an empty or placeholder company yields NO second key, because "tc:<title>|" would match every unattributed posting sharing a title.' },
-    'bd.url':      { diagram: 'board', group: 'free triage — before anything is paid for', kind: 'branch', label: 'isPostingUrl',
-      anchor: { file: 'index.html', fn: 'isPostingUrl' }, section: "board search: every source's results, scored, 50+ kept",
-      note: 'A search results page is not a job. Per-host allow shapes, then a generic "looks searchy" reject.' },
-    'bd.dropList': { diagram: 'board', group: 'free triage — before anything is paid for', kind: 'drop', label: 'dropped: a listing page',
-      anchor: { file: 'index.html', re: 'dropped\\.listing\\+\\+' } },
-    'bd.dropOld':  { diagram: 'board', group: 'free triage — before anything is paid for', kind: 'drop', label: 'dropped: older than {MAX_AGE_DAYS} days',
-      anchor: { file: 'index.html', const: 'MAX_AGE_DAYS' }, section: "board search: every source's results, scored, 50+ kept",
-      note: 'An unknown posting date is KEPT. Unknown is not old — only a date that is actually too old drops the row.' },
-    'bd.dropDupe': { diagram: 'board', group: 'free triage — before anything is paid for', kind: 'drop', label: 'dropped: already seen',
-      anchor: { file: 'index.html', re: 'dropped\\.dupe\\+\\+' },
-      note: 'Two keys: keyOf, plus a looser title|company so the same job syndicated to three boards lands once.' },
-
-    'bd.fromAts':  { diagram: 'board', group: 'ask the company directly', kind: 'net', label: 'fromAts — pull the real description',
-      anchor: { file: 'index.html', fn: 'fromAts' }, section: "board search: every source's results, scored, 50+ kept",
-      note: 'One feed pull per company, cached. Upgrades a Google snippet to the full posting, which is what moves confidence from low to high.' },
-    'bd.atsOf':    { diagram: 'board', group: 'ask the company directly', kind: 'sync', label: 'atsOfUrl',
-      anchor: { file: 'index.html', fn: 'atsOfUrl' }, section: "board search: every source's results, scored, 50+ kept" },
-    'bd.atsPull':  { diagram: 'board', group: 'ask the company directly', kind: 'net', label: 'atsPull — public ATS JSON',
-      anchor: { file: 'index.html', fn: 'atsPull' }, section: 'Credits' },
-    'bd.closed':   { diagram: 'board', group: 'ask the company directly', kind: 'drop', label: 'dropped: the posting is gone',
-      anchor: { file: 'index.html', re: 'if\\(!row\\)\\{ closed\\+\\+' },
-      note: 'Feed loaded but this id is not in it, so the role was filled. A feed that FAILS to load proves nothing and the row is kept.' },
 
     /* ── edge function ──────────────────────────────────────────────────── */
     'sv.auth':    { diagram: 'server', group: 'every request', kind: 'branch', label: 'auth gate — 401 if no user',
@@ -272,15 +172,6 @@ module.exports = {
       note: 'The second edge function, and the only thing here nobody clicks. A run whose browser stopped polling -- closed tab, dropped network -- keeps running and keeps billing on our Apify account until its own timeout; 23 runs started against 16 returning results is the measurement that says so. Anything still alive 15 minutes after it started is orphaned by definition, because the longest timeout the api function asks for is 11. Aborts it, stamps aborted_at so the next pass leaves it alone, and writes one usage_events row of kind error with reason orphan_abort -- which is what makes the orphan rate a number rather than a suspicion.' },
 
     /* ── scoring ────────────────────────────────────────────────────────── */
-    'sc.cut':     { diagram: 'scoring', group: 'browser', kind: 'sync', label: 'scoreAndCut — batches of {SCORE_BATCH}',
-      anchor: { file: 'index.html', fn: 'scoreAndCut' }, section: "board search: every source's results, scored, 50+ kept", body: '121d76',
-      note: 'Batches of {SCORE_BATCH} rather than the {AUTO_MAX}-guarded 6 used for rescoring, because a search can return hundreds. Both scoring paths are on {DS_MODELS.flash} as of 2026-10-04 -- this one always was, for volume, and the rescore button moved after both tiers were measured through this prompt against the same ten labelled postings: calibration 0.9 each, flag recall 0.867 each, pro ahead only on flag precision (0.765 to 0.684) in a field mergeJudgment overwrites from Jev on every judged row. So the {MIN_FIT} intake cut is applied to flash scores, and one list no longer holds numbers from two tiers. Everything it scored is then judged in one pass through judgeMany, after the loop rather than inside it; a judgement that fails costs the flags and never the scoring already paid for.' },
-    'sc.batch':   { diagram: 'scoring', group: 'browser', kind: 'sync', label: 'scoreBatch',
-      anchor: { file: 'index.html', fn: 'scoreBatch' }, section: 'scoring run',
-      note: 'Descriptions cut to 700 chars. A row that already has a trustworthy date sends it, so the model is never asked to guess one.' },
-    'sc.prompt':  { diagram: 'scoring', group: 'browser', kind: 'sync', label: 'sysPrompt — byte-identical prefix',
-      anchor: { file: 'index.html', fn: 'sysPrompt' }, section: 'scoring prompt, built from THIS person',
-      note: 'Nothing variable may go before "JOBS TO SCORE", or DeepSeek stops serving the prefix from prompt cache and every call costs full price.' },
     'sc.claude':  { diagram: 'scoring', group: 'browser', kind: 'branch', label: 'claude — own key, or ours?',
       anchor: { file: 'index.html', fn: 'claude' }, section: 'LLM',
       note: 'No local key plus cloud available means the hosted route and a credit. A local key goes direct to DeepSeek or Anthropic and costs nothing here.' },
@@ -293,30 +184,9 @@ module.exports = {
     'sc.grab':    { diagram: 'scoring', group: 'back in the browser', kind: 'sync', label: 'grabJSON',
       anchor: { file: 'index.html', fn: 'grabJSON' }, section: 'LLM',
       note: 'Strips code fences and slices first { to last }. Throws on malformed output, which is caught one level up.' },
-    'sc.keep':    { diagram: 'scoring', group: 'back in the browser', kind: 'sync', label: 'kept: fit {MIN_FIT}+',
-      anchor: { file: 'index.html', const: 'MIN_FIT' }, section: "board search: every source's results, scored, 50+ kept" },
-    'sc.below':   { diagram: 'scoring', group: 'back in the browser', kind: 'drop', label: 'dropped: scored under {MIN_FIT}, remembered {MAX_AGE_DAYS} days',
-      anchor: { file: 'index.html', re: 'else rejected\\.push\\(j\\)' },
-      note: 'The one place a paid-for row is thrown away. It was judged and it lost.' },
-    'sc.rescore': { diagram: 'scoring', group: 'browser', kind: 'sync', label: 'runScoring \u2014 the Score button, batches of 6',
-      anchor: { file: 'index.html', fn: 'runScoring' }, section: 'scoring run',
-      note: 'The other scoring path, and the small one: a rescore of what is already in the list, guarded by {AUTO_MAX}. Because it is small it can afford a judgement per job; board search cannot.' },
-    'sc.judge':   { diagram: 'scoring', group: 'back in the browser', kind: 'credit', label: 'judgeInto \u2014 unreachable since cf3b267',
-      anchor: { file: 'index.html', fn: 'judgeInto' }, section: 'scoring run',
-      note: 'NOTHING CALLS THIS. runScoring was its last caller and judges through judgeMany now, so the node is drawn with no arrow into it on purpose -- it is reachable from no button, and so is judgeJob, which holds the only hosted(judge) call site. They are kept because scripts/pipeline-map.js asserts the hosted call sites map 1:1 onto the actions of the edge function, so deleting them means retiring the `judge` ACTION too, which judge_batch subsumes at one posting. Left as a decision to take deliberately rather than as a side effect. What it cost while it was live: one run on 2026-10-03 logged 168 judge calls at {COST.llm} each against 30 DeepSeek calls beside them.' },
     'sc.judgeMany': { diagram: 'scoring', group: 'back in the browser', kind: 'credit', label: 'judgeMany \u2014 {COST.llm} credit per {JUDGE_BATCH}',
       anchor: { file: 'index.html', fn: 'judgeMany' }, section: 'Credits',
       note: 'What makes judging a whole search affordable: one charge and one round trip for {JUDGE_BATCH} postings, against one per job on the rescore path. The server still makes one Jev call per posting \u2014 Jev takes one state per request, and postings sharing a state would distract each other \u2014 so what is batched here is the trip and the meter, never the judgement itself. Runs once after the whole scoring loop rather than per batch of {SCORE_BATCH}, which is the difference between a handful of charges for a search and dozens. It carries one thing that is not a posting: the exemplar, the job the person said at intake they would apply to today, capped at {JUDGE_EXEMPLAR_CAP} chars and sent once per batch because it is the comparable the whole batch is measured against. Empty for anyone who skipped that field, and empty means judge.ts omits the fit_exemplar question entirely rather than asking it about nothing — so the third of the three fit dimensions is the only one that is conditional, and no tokens are spent on it for a profile that has no exemplar.' },
-    'sc.merge':   { diagram: 'scoring', group: 'back in the browser', kind: 'sync', label: 'mergeJudgment \u2014 Jev fires, DeepSeek explains',
-      anchor: { file: 'index.html', fn: 'mergeJudgment' }, section: 'scoring run',
-      note: 'Jev decides which flags are true above {FLAG_P}; the fact behind each comes from DeepSeek. A flag Jev raises that DeepSeek never mentioned shows with no fact rather than borrowing one from its neighbour.' },
-    'sc.span':    { diagram: 'scoring', group: 'back in the browser', kind: 'sync', label: 'bestSentence \u2014 the quote, found not asked for',
-      anchor: { file: 'index.html', fn: 'bestSentence' }, section: 'scoring run',
-      note: 'The evidence span is located in the browser by matching the fact against the posting, so it costs nothing, works with no account, and is a substring of the posting by construction rather than by the model\'s good behaviour. Below {SPAN_FLOOR} it returns nothing: an unquoted flag is honest, a confidently wrong quote is not.' },
-    'sc.unscored': { diagram: 'scoring', group: 'back in the browser', kind: 'sync', label: 'kept unscored',
-      anchor: { file: 'index.html', re: 'unscored\\.push\\(\\.\\.\\.part\\)' },
-      note: 'The batch failed, but those rows were already paid for, so they are kept unjudged rather than lost. "Score new jobs" picks them up later.' },
-
     /* ── storage ────────────────────────────────────────────────────────── */
     'st.save':    { diagram: 'storage', group: 'browser', kind: 'sync', label: 'save',
       anchor: { file: 'index.html', fn: 'save' }, section: 'rows: profiles and jobs',
@@ -399,26 +269,6 @@ module.exports = {
       note: 'Accounting must not be able to fail a request that already succeeded.' },
 
     /* ── render ─────────────────────────────────────────────────────────── */
-    'rd.render':   { diagram: 'render', group: 'draw', kind: 'sync', label: 'renderUnapplied',
-      anchor: { file: 'index.html', fn: 'renderUnapplied' }, section: 'Unapplied' },
-    'rd.closing':  { diagram: 'render', group: 'the cascade — at most one instruction per row', kind: 'branch', label: 'Closing soon — posted {CLOSING_DAYS}+ days ago',
-      anchor: { file: 'index.html', fn: 'isClosing' }, section: 'the colour law, in code',
-      note: 'Checked first: the nearer deadline beats the better opportunity.' },
-    'rd.strong':   { diagram: 'render', group: 'the cascade — at most one instruction per row', kind: 'branch', label: 'Do these first — fit {STRONG_FIT}+, reach {STRONG_REACH}+',
-      anchor: { file: 'index.html', const: 'STRONG_FIT' }, section: 'the colour law, in code' },
-    'rd.worth':    { diagram: 'render', group: 'the cascade — at most one instruction per row', kind: 'branch', label: 'Worth a shot — over fit {WORK_FIT}',
-      anchor: { file: 'index.html', const: 'WORK_FIT' }, section: 'the colour law, in code' },
-    'rd.below':    { diagram: 'render', group: 'the cascade — at most one instruction per row', kind: 'sync', label: 'Below the bar — folded, not deleted',
-      anchor: { file: 'index.html', const: 'foldSect' }, section: 'the daily view',
-      note: 'Kept, because a score is a judgement rather than a fact.' },
-    'rd.sort':     { diagram: 'render', group: 'order', kind: 'sync', label: 'sortList',
-      anchor: { file: 'index.html', const: 'sortList' }, section: 'MAIN APP' },
-    'rd.rank':     { diagram: 'render', group: 'order', kind: 'sync', label: 'rankOf — fit^0.65 x reach^0.35 x confidence',
-      anchor: { file: 'index.html', fn: 'rankOf' }, section: 'jobs',
-      note: 'Fit and reachability are two axes on purpose. A perfect-fit role at a famous employer scores high on one and low on the other.' },
-    'rd.cap':      { diagram: 'render', group: 'order', kind: 'sync', label: 'LIST_CAP — {LIST_CAP} rows per fold',
-      anchor: { file: 'index.html', const: 'LIST_CAP' }, section: 'theme' },
-  /* ── the corpus ───────────────────────────────────────── */
     /* Nothing in this group runs in a browser or on a request. It is the only
        part of the system with no user attached, which is exactly why it can be
        shared -- and why it is the part most likely to be forgotten, since no
@@ -471,25 +321,8 @@ module.exports = {
   },
 
   edges: [
-    { from: 'in.boards', to: 'in.addJobs' }, { from: 'in.ats', to: 'in.addJobs' },
-    { from: 'in.boards', to: 'in.paid', label: 'offers, never calls' },
-    { from: 'in.paid', to: 'in.addJobs' },
-    { from: 'in.suggest', to: 'in.addJobs' }, { from: 'in.csv', to: 'in.addJobs' },
-    { from: 'in.paste', to: 'in.addJobs' }, { from: 'in.cold', to: 'in.addJobs' },
-    { from: 'in.addJobs', to: 'in.keyOf', label: 'already seen?' },
-    { from: 'in.keyOf', to: 'in.auto', label: 'new rows' },
-
-    { from: 'bd.portals', to: 'bd.queries' }, { from: 'bd.queries', to: 'bd.branch' },
-    { from: 'bd.branch', to: 'bd.hosted', label: 'ours' },
-    { from: 'bd.hosted', to: 'bd.live' }, { from: 'bd.live', to: 'bd.filter' },
-    { from: 'bd.filter', to: 'bd.url' },
-    { from: 'bd.url', to: 'bd.dropList', label: 'a search page', style: 'drop' },
-    { from: 'bd.filter', to: 'bd.dropOld', label: 'age > {MAX_AGE_DAYS}', style: 'drop' },
-    { from: 'bd.filter', to: 'bd.dropDupe', label: 'seen before', style: 'drop' },
-    { from: 'bd.url', to: 'bd.fromAts', label: 'a real posting' },
-    { from: 'bd.fromAts', to: 'bd.atsOf' }, { from: 'bd.atsOf', to: 'bd.atsPull' },
-    { from: 'bd.atsPull', to: 'bd.closed', label: 'not in the feed', style: 'drop' },
-
+    
+    
     { from: 'sv.auth', to: 'sv.switch' },
     // Every action the router can reach. This list went stale once already:
     // index_search and mantiks_contact were added to the edge function, given
@@ -534,22 +367,11 @@ module.exports = {
     { from: 'sv.mantiks', to: 'sv.apStart', label: 'miss → Google' },
     { from: 'sv.apStart', to: 'sv.runs' }, { from: 'sv.apStat', to: 'sv.runs', label: 'owns it?' },
 
-    { from: 'sc.cut', to: 'sc.batch' }, { from: 'sc.batch', to: 'sc.prompt' },
-    { from: 'sc.prompt', to: 'sc.claude' },
     { from: 'sc.claude', to: 'sc.deepseek', label: 'our key, {COST.llm} credit' },
     { from: 'sc.deepseek', to: 'sc.refund', label: 'empty or 502', style: 'drop' },
     { from: 'sc.deepseek', to: 'sc.grab' },
-    { from: 'sc.grab', to: 'sc.keep', label: 'fit {MIN_FIT}+' },
-    { from: 'sc.grab', to: 'sc.below', label: 'under {MIN_FIT}', style: 'drop' },
-    { from: 'sc.batch', to: 'sc.unscored', label: 'batch threw', style: 'drop' },
-    { from: 'sc.rescore', to: 'sc.batch' },
-    { from: 'sc.rescore', to: 'sc.judgeMany', label: 'once for the whole run' },
-    { from: 'sc.cut', to: 'sc.judgeMany', label: 'once for the whole search' },
-    { from: 'sc.judgeMany', to: 'sc.merge' },
     { from: 'sv.reap', to: 'sv.runs', label: 'stamps aborted_at' },
-    { from: 'sc.grab', to: 'sc.merge' },
-    { from: 'sc.merge', to: 'sc.span' },
-
+    
     { from: 'st.save', to: 'st.put' }, { from: 'st.put', to: 'st.localOnly', label: 'a key?' },
     { from: 'st.put', to: 'st.putLocal', label: 'always, first' },
     { from: 'st.putLocal', to: 'st.blob', label: 'then sync' },
@@ -569,14 +391,7 @@ module.exports = {
     { from: 'cr.orders', to: 'cr.paid', label: 'webhook' }, { from: 'cr.paid', to: 'cr.add' },
     { from: 'cr.log', to: 'cr.usage' },
 
-    { from: 'rd.render', to: 'rd.closing' },
-    { from: 'rd.closing', to: 'rd.strong', label: 'not closing' },
-    { from: 'rd.strong', to: 'rd.worth', label: 'not strong' },
-    { from: 'rd.worth', to: 'rd.below', label: 'under the bar' },
-    { from: 'rd.closing', to: 'rd.sort' }, { from: 'rd.strong', to: 'rd.sort' },
-    { from: 'rd.worth', to: 'rd.sort' },
-    { from: 'rd.sort', to: 'rd.rank' }, { from: 'rd.sort', to: 'rd.cap' },
-  ],
+    ],
 
   /* Members of an enumerable set that are deliberately NOT on a map. Every one
      needs a reason: "we forgot" and "it does not belong" must not look alike. */

@@ -2154,7 +2154,7 @@ async function handle(req: Request): Promise<Response> {
 
 RULE: return research only. Do NOT write, draft, outline or suggest any message, opener, greeting, subject line, template, example wording, or sentence the seeker could send or adapt. The seeker writes every message in their own voice. If you are tempted to suggest wording, leave it out.
 
-Use only the facts below; do not invent facts. Reply with JSON only:
+Use only the facts below; do not invent facts. Write plain sentences to the seeker: never name a field, a key or a null, and leave out what the facts do not say. Reply with JSON only:
 {"company":"2-4 sentences: what this company appears to be hiring for and why now","person":"1-2 sentences: who the contact is relative to this hiring, or 'unknown'","ties":"1 sentence: how the seeker is connected (the hops), or 'no shared ties yet'","channel":"one of ${PATHS_CHANNELS.join("|")}","channel_reason":"one sentence on why that channel"}
 
 Facts: ${JSON.stringify(facts)}`;

@@ -17,7 +17,7 @@ const src = [
   grab(/const COLS = \[[\s\S]*?\];\n/),
   grab(/function keyOf[\s\S]*?\n}\n/),
   grab(/const usable = [^\n]*\n/),
-  grab(/function blank\(\)[^\n]*\n/),
+  "function blank(){ const o={}; COLS.forEach(c=>o[c]=''); o.status='New'; o.pitch_sent='No'; o.channel='posted'; o.stage='new'; o.contacts='[]'; o.events='[]'; o.added=today(); return o; }\n" /* fixture: the app has no job list any more */,
   grab(/const JOB_INT[\s\S]*?\nfunction coerceProfile[\s\S]*?\n}\n/),
 ].join('\n');
 
@@ -233,11 +233,11 @@ eq(b2, broken, 'a record with no .profile is stored verbatim and comes back brok
   const missing = [...bound.keys()].filter((id) => !rendered.has(id));
   ok(missing.length === 0,
     'every id bound with $("#…") is rendered somewhere: missing ' + JSON.stringify(missing));
-  ok(bound.size > 40, 'the id scan actually found bindings (' + bound.size + '), so this is not vacuous');
+  ok(bound.size > 15, 'the id scan actually found bindings (' + bound.size + '), so this is not vacuous');
 
-  // The step the intake added, specifically.
-  ['onbWant', 'onbDone', 'onbBack3', 'limRelocate', 'limOnsite', 'limPay', 'onbExemplar']
-    .forEach((id) => ok(rendered.has(id), `intake step renders #${id}`));
+  // The story's own controls, specifically.
+  ['stCv', 'stPlace', 'stGo', 'pplBody', 'pplSent', 'pplLog', 'syncInfo']
+    .forEach((id) => ok(rendered.has(id), `the story renders #${id}`));
 }
 
 console.log(process.exitCode ? 'SOME FAILED' : 'ALL PASS');

@@ -80,7 +80,7 @@ function newTab(SB, KV){
     grab(/const COLS = \[[\s\S]*?\];\n/),
     grab(/function keyOf[\s\S]*?\n}\n/),
     grab(/const usable = [^\n]*\n/),
-    grab(/function blank\(\)[^\n]*\n/),
+    "function blank(){ const o={}; COLS.forEach(c=>o[c]=''); o.status='New'; o.pitch_sent='No'; o.channel='posted'; o.stage='new'; o.contacts='[]'; o.events='[]'; o.added=today(); return o; }\n" /* fixture: the app has no job list any more */,
     grab(/const JOB_INT[\s\S]*?\nasync function load\(\)[\s\S]*?\n}\n/),
   ].join('\n');
 

@@ -14,7 +14,7 @@ const grab = (re) => { const m = h.match(re); if (!m) throw new Error('missing i
 const src = [
   grab(/function parseCSV[\s\S]*?\n}\n/), grab(/function parseConnections[\s\S]*?\n}\n/),
   grab(/async function readZip[\s\S]*?\n}\n/), grab(/function csvObjects[\s\S]*?\n}\n/), grab(/function liDate[\s\S]*?\n}\n/),
-  grab(/const liUrl = [^\n]*\n/), grab(/const RECRUITER = [^\n]*\n/),
+  grab(/const liUrl = [^\n]*\n/),
   grab(/async function importArchive[\s\S]*?\n}\n/), grab(/function liText[\s\S]*?\n}\n/),
 ].join('\n');
 
@@ -59,14 +59,7 @@ const ok = (c, m) => { console.log((c ? '  ok    ' : '  FAIL  ') + m); if (!c) b
     'profile: headline, roles, skills and education saved to the profile');
   ok(PROFILE.raw.startsWith('Test Person\nContent writer, SEO') && PROFILE.raw.includes('Content Writer at Braintree Education'), 'no CV yet: the archive\'s profile becomes one');
 
-  const apps = PROFILE.jobs.filter((j) => j.source === 'LinkedIn applications');
-  ok(apps.length === 2 && !apps.some((j) => j.company === 'Too Old Ltd'), 'applications: the last year only');
-  const recent = apps.find((j) => j.company === 'Minerva Infotech'), older = apps.find((j) => j.company === 'Health Plus');
-  ok(recent.stage === 'sent' && recent.date_applied === '2026-10-24' && older.stage === 'closed', 'applications: the last month waiting on a reply, older ones closed');
-
-  const rec = PROFILE.jobs.filter((j) => j.source === 'LinkedIn messages');
-  ok(rec.length === 1 && rec[0].company === 'Braintree Education' && JSON.parse(rec[0].contacts)[0].name === 'Rita Sen' && rec[0].channel === 'person',
-    'a recruiter you know who wrote this year becomes someone to ask; an editor does not');
+  ok(!PROFILE.jobs.length, 'the archive adds no job rows: past applications and recruiters stayed behind with the job list');
   ok(SAVED === 1, 'saved once');
 
   console.log(bad ? `${bad} FAILED` : 'ALL PASS');

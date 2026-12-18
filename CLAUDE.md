@@ -367,6 +367,18 @@ them, and whether the single-file property survives.
 
 ## 5. Icon system
 
+> **Branch `story-only` (2026-12-18): the app is sign-in plus the four story
+> screens, and nothing else.** `render()` draws sign-in, the username claim, or
+> `renderPeople()`; screen 1 takes the CV itself (`storyCv`, the same
+> `extractProfile` onboarding used) and signs out (`signOut`). The rail,
+> onboarding, To decide / job posts, the map, Applied, You, the Dashboard, the
+> command list, the feedback card and the signed-out landing were deleted, with
+> every declaration nothing reachable used (`index.html` 11,416 -> ~2,930
+> lines). Where the bullets below describe those, they describe
+> `worktree-v1-paths` and earlier, not this branch. The edge function still
+> serves the old actions (`pipeline-map --check` warns that the app never calls
+> them): they are there to build outward from.
+
 There is **no icon library, no sprite sheet, and no naming convention** — because
 there are almost no icons.
 
@@ -659,7 +671,7 @@ No CSS framework grid. Layout is flex and `grid-template-columns`.
 ## 7. Project structure
 
 ```
-index.html              The entire app — markup, CSS, JS. ~8,240 lines, no build.
+index.html              The entire app — markup, CSS, JS. ~2,930 lines on story-only, no build.
 config.js               Supabase URL + anon key. Empty = local-only mode.
 legal.css               Shared by the five public pages.
 STATUS.md               Where this stands: what is live, what drifted, what is measured. The gap-tracking document.
@@ -819,17 +831,12 @@ that skill with it rather than every machine being set up by hand.
    ```bash
    node scripts/selfcheck-rows.js       # job/profile <-> typed row round trip
    node scripts/selfcheck-sync.js       # save/load/migrate cycle, two-tab cases
-   node scripts/selfcheck-boards.js     # board search pipeline
    node scripts/selfcheck-reply.js      # inbound-mail decisions; offline, no model
-   node scripts/selfcheck-feedback.js   # when the app asks for feedback
    node scripts/selfcheck-worker.js     # the Worker's public write routes
-   node scripts/selfcheck-routes.js     # pitch/people rows; a name only from their own network
    node scripts/selfcheck-linkedin.js   # the LinkedIn archive; message text is never kept
-   node scripts/selfcheck-company.js    # company signals: the app and the database spell names alike
    node scripts/selfcheck-verify.js     # checks.json stays bounded: pruned and retired rows go
    node scripts/selfcheck-tokens.js     # token drift across the four consumers
-   node scripts/eval-matcher.js         # matcher metrics vs the committed baseline
-   node scripts/eval-routes.js          # how each field's work is got, 12 recorded cases
+   node scripts/selfcheck-paths.js      # paths to people: place match, routes, repeat messages
    node scripts/pipeline-map.js --check
    node scripts/selfcheck-icon.js       # needs Obsidian; SKIP is not a pass
    cd ui-kit && npm run build && npm run selfcheck   # must print 17/17
