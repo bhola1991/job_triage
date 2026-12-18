@@ -7958,7 +7958,7 @@ function storyList(p){
     : `<div class="st-tile ${best.cold?'st-r':'st-g'} st-big"><p class="st-eb">Best way in</p><b class="st-co st-l">${esc(best.company)}</b>
       <small>${esc(best.signal||'')}</small>${best.cold?'<p>No one you know yet. Start cold.</p>':stPath(best)}
       <button class="st-pill" data-pplopen="${esc(best.id)}">Open</button></div>
-    <div class="st-grid"><div class="st-tile st-y"><b class="st-n">${cos.length+ppl.length}</b><span>companies hiring in ${esc(place)}</span></div>
+    <div class="st-grid"><div class="st-tile st-y"><b class="st-n">${cos.length+ppl.length}</b><span>companies hiring ${/^(remote|anywhere)$/i.test(place)?esc(place.toLowerCase()==="remote"?"remotely":"anywhere"):"in "+esc(place)}</span></div>
       <div class="st-tile st-w"><b class="st-n">${all.filter(l=>!l.cold).length}</b><span>routes through people you know</span></div>
       ${rest.map(tile).join('')}</div>
     <button class="st-chip" id="pplFind" ${PEOPLE.busy?'disabled':''}>Look again</button>`}`;
@@ -8998,7 +8998,7 @@ async function archiveDialog(file){
   try{
     const r=await importArchive(file);
     const line=(n,t)=>n?`<li>${t}</li>`:'';
-    d.innerHTML=`<div class="eyebrow">Your LinkedIn data</div><h2 style="margin:6px 0 10px">Done</h2>
+    d.firstElementChild.innerHTML=`<div class="eyebrow">Your LinkedIn data</div><h2 style="margin:6px 0 10px">Done</h2>
       <ul class="youlist">
         ${line(r.conns, `<b>${r.conns}</b> connections${r.talked?`, <b>${r.talked}</b> of them people you wrote to in the last year. They come first wherever you know someone.`:'.'}`)}
         ${line(r.positions||r.skills, `Your profile: <b>${r.positions}</b> roles and <b>${r.skills}</b> skills, ready to tune for each direction on You.`)}
@@ -9009,7 +9009,7 @@ async function archiveDialog(file){
       <div class="btn-row" style="margin-top:12px"><button class="btn-go btn-sm" onclick="this.closest('.modal').remove()">Close</button></div>`;
     render();
   }catch(e){
-    d.innerHTML=`<div class="eyebrow">Your LinkedIn data</div><p class="err">Couldn't read it. ${esc(e.message)}</p>
+    d.firstElementChild.innerHTML=`<div class="eyebrow">Your LinkedIn data</div><p class="err">Couldn't read it. ${esc(e.message)}</p>
       <div class="btn-row"><button class="btn-sm" onclick="this.closest('.modal').remove()">Close</button></div>`;
   }
 }
