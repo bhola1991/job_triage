@@ -131,6 +131,15 @@ const ago = (d) => new Date(NOW - d * DAY).toISOString();
   ok(P.isRepeatMessage(msgs, 'A', 'Hi Asha, a new question') === false, 'repeat: different words to the same person -> false');
   ok(P.isRepeatMessage([], 'A', 'x') === false, 'repeat: no messages -> false');
 
+  // ---- placeMatch
+  ok(P.placeMatch(['Kolkata, West Bengal, India'], 'Kolkata') === true, 'place: city named in a longer string -> true');
+  ok(P.placeMatch(['Calcutta'], 'kolkata') === true, 'place: an old spelling of the same city -> true');
+  ok(P.placeMatch(['Bangalore, India'], 'Bengaluru') === true, 'place: Bangalore for Bengaluru -> true');
+  ok(P.placeMatch(['Mumbai'], 'Kolkata') === false, 'place: another city -> false');
+  ok(P.placeMatch([], 'Kolkata') === false, 'place: a company with no cities is not in Kolkata -> false');
+  ok(P.placeMatch(['Mumbai'], '') === true && P.placeMatch(['Mumbai'], 'Anywhere') === true, 'place: blank or anywhere -> true');
+  ok(P.placeMatch(['Remote - India'], 'Remote') === true, 'place: remote roles -> true');
+
   console.log(bad ? `${bad} FAILED` : 'ALL PASS');
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

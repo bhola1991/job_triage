@@ -159,3 +159,16 @@ export function isRepeatMessage(messages, toPersonId, body) {
   const b = norm(body);
   return !!b && (messages || []).some(m => get(m, 'to_person_id', 'toPersonId') === toPersonId && norm(m.body) === b);
 }
+
+// Where the seeker wants to work, against a company's cities (company_stats.cities,
+// free text such as "Kolkata, West Bengal, India"). Blank or "anywhere" matches
+// everything; otherwise any city naming the place, or one of its other spellings.
+// ponytail: a short alias table, not a gazetteer; add a spelling when a city is missed.
+const PLACE_ALIASES = [['kolkata', 'calcutta'], ['bengaluru', 'bangalore'], ['mumbai', 'bombay'], ['chennai', 'madras'],
+  ['gurugram', 'gurgaon'], ['delhi', 'new delhi', 'ncr'], ['remote', 'work from home', 'wfh', 'anywhere in india']];
+export function placeMatch(cities, place) {
+  const p = String(place || '').trim().toLowerCase();
+  if (!p || p === 'anywhere') return true;
+  const names = PLACE_ALIASES.find((a) => a.includes(p)) || [p];
+  return (cities || []).some((c) => { const s = String(c).toLowerCase(); return names.some((n) => s.includes(n)); });
+}

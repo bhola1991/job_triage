@@ -628,6 +628,7 @@ module.exports = {
       'be found': 'advice on the person\'s own Naukri and LinkedIn profiles, read off the corpus; nothing here acquires, scores or stores a job',
       'colour': 'CSS tokens — see CLAUDE.md, not this map',
       'the queue': 'CSS',
+      'The story (2026-12-18)': 'CSS for the four story screens (where, who to talk to, one company, after you talk); the data they show is the paths_* actions',
       'one job, opened': 'CSS',
       'the decision pane': 'CSS — where jobDetail is docked, not what reaches it',
       'one column of work': 'CSS — the layout that stopped giving the supply-side controls a permanent column; the controls themselves are unchanged and still on the map',

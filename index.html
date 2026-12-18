@@ -1353,6 +1353,53 @@ svg.plot.hl .dot:not(.lit){ opacity:.1 }
 /* The view's name, where the tab row used to be. */
 .viewh{ font-size:15px; font-weight:600; margin:2px 0 12px; color:var(--text) }
 .r-view.on{ background:var(--panel2); box-shadow:inset 3px 0 0 var(--text) }
+
+/* ═══ The story (2026-12-18) ═══ Four screens: where, who to talk to, one
+   company, after you talk. Brutalist outlines + bento tiles in Sanzo Wada's
+   combination No. 284. The values sit on .story, not :root, like .au-scene:
+   these screens look the same in every theme. Text is near-black on every
+   tile (Dusky Green fails AA on the red and green); Dusky Green is outline
+   and hard shadow only. Fonts are self-hosted Latin subsets (fonts/, OFL). */
+@font-face{ font-family:'Mochiy Pop One'; src:url('fonts/mochiy-pop-one-latin.woff2') format('woff2'); font-display:swap; }
+@font-face{ font-family:'Space Grotesk'; src:url('fonts/space-grotesk-latin.woff2') format('woff2'); font-weight:300 700; font-display:swap; }
+.story{ --st-red:#e2625e; --st-yel:#ffdd00; --st-grn:#00b49b; --st-ink:#004f46; --st-txt:#111314; --st-pap:#FFF8E6;
+  background:var(--st-pap); color:var(--st-txt); font-family:'Space Grotesk',system-ui,sans-serif; font-size:15px;
+  border:3px solid var(--st-ink); border-radius:24px; padding:22px 20px 28px; max-width:560px; margin:0 auto;
+  display:flex; flex-direction:column; gap:14px; }
+.story p{ margin:0; }
+.st-eb{ font-family:ui-monospace,'Cascadia Mono',Consolas,monospace; font-size:11px; letter-spacing:.06em; text-transform:uppercase; }
+.st-h{ font-family:'Mochiy Pop One',system-ui,sans-serif; font-weight:400; font-size:30px; line-height:1.2; margin:0; }
+.st-h2{ font-family:'Mochiy Pop One',system-ui,sans-serif; font-weight:400; font-size:18px; margin:6px 0 0; }
+.st-sub,.st-fine{ color:#33403d; } .st-fine{ font-size:12px; text-align:center; }
+.st-note{ background:var(--st-ink); color:var(--st-pap); border-radius:12px; padding:10px 14px; font-weight:600; }
+.st-tile{ display:flex; flex-direction:column; gap:8px; text-align:left; font:inherit; color:var(--st-txt);
+  border:3px solid var(--st-ink); border-radius:18px; padding:16px; box-shadow:5px 5px 0 var(--st-ink); background:#fff; }
+button.st-tile{ cursor:pointer; } button.st-tile:hover{ transform:translate(-1px,-1px); box-shadow:6px 6px 0 var(--st-ink); }
+.st-w{ background:#fff; } .st-g{ background:var(--st-grn); } .st-y{ background:var(--st-yel); } .st-r{ background:var(--st-red); }
+.st-ink{ background:var(--st-ink); } .st-ink,.st-ink p{ color:var(--st-pap); }
+.st-big{ padding:20px; }
+.st-co{ font-family:'Mochiy Pop One',system-ui,sans-serif; font-weight:400; font-size:17px; } .st-l{ font-size:24px; }
+.st-n{ font-family:'Mochiy Pop One',system-ui,sans-serif; font-weight:400; font-size:40px; line-height:1; }
+.st-tile small{ font-size:13px; }
+.st-grid{ display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.st-row{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.st-path{ display:flex; flex-wrap:wrap; gap:4px; align-items:center; } .st-path i{ font-style:normal; font-weight:700; }
+.st-chip{ font:inherit; font-size:13px; font-weight:600; color:var(--st-txt); background:#fff; border:2.5px solid var(--st-ink);
+  border-radius:999px; padding:5px 12px; cursor:pointer; }
+.st-chip.st-g{ background:var(--st-grn); } .st-chip.st-y{ background:var(--st-yel); }
+.st-g .st-chip.st-g{ background:var(--st-yel); }   /* a warm hop must still stand out on the green tile */
+.story > .st-chip, .st-tile > .st-chip{ align-self:flex-start; }
+.st-on,.st-radio:has(input:checked){ background:var(--st-ink); color:var(--st-pap); }
+.st-radio input{ position:absolute; opacity:0; width:0; }
+.st-in{ font:inherit; color:var(--st-txt); background:#fff; border:2.5px solid var(--st-ink); border-radius:12px; padding:12px 14px; width:100%; box-sizing:border-box; }
+.st-go{ font-family:'Mochiy Pop One',system-ui,sans-serif; font-size:17px; color:var(--st-txt); background:var(--st-grn);
+  border:3px solid var(--st-ink); border-radius:14px; padding:14px; box-shadow:5px 5px 0 var(--st-ink); cursor:pointer; }
+.st-go:disabled{ opacity:.6; cursor:wait; }
+.st-pill{ align-self:flex-start; font-family:'Mochiy Pop One',system-ui,sans-serif; font-size:15px; background:var(--st-ink); color:var(--st-pap);
+  border:0; border-radius:999px; padding:10px 26px; cursor:pointer; }
+.st-link{ font:inherit; text-transform:inherit; background:none; border:0; padding:0; color:inherit; text-decoration:underline; cursor:pointer; }
+.story :focus-visible{ outline:3px solid var(--st-txt); outline-offset:2px; }
+@media (max-width:480px){ .story{ border-radius:0; border-width:0; margin:0 -12px; } .st-grid{ grid-template-columns:1fr; } }
 </style>
 
 <div id="app"><div id="root"></div><div id="fb"><div id="tasks"></div></div><div id="palette"></div></div>
@@ -1611,7 +1658,7 @@ function bindFirst(onCv){
   document.querySelectorAll('[data-firstopen]').forEach(b=>b.onclick=()=>{ track('first_open'); window.open(b.dataset.firstopen,'_blank','noopener'); });
   if($('#firstCv')) $('#firstCv').onclick=onCv;
 }
-let RANGE = null, TAB = 'unapplied', busy = false;   // To decide is home (feedback #21); the map lives inside it
+let RANGE = null, TAB = 'people', busy = false;   // Who to talk to is home (the story, 2026-12-18); job posts are behind it
 let MAPON = false;
 let YOUSUB = 'me';   // the You view: 'me' (who you are, your CVs) or 'stats' (the analytics that were the Dashboard)   // on a narrow screen, whether the map is open at the top of To decide
 /* Narrow screens only: is the tools sheet showing. Never read above 900px,
@@ -6901,7 +6948,7 @@ async function finishOnb(){
   DB.profiles[id]={ profile:ONB.parsed, raw:ONB.raw, track:ONB.track, jobs:[], created:today() };
   // To decide, never You: the list is not empty any more (jobs show the moment they are found), and
   // both newcomers of 25-26 Oct landed on You, waited there, and left without ever seeing a job.
-  DB.current=id; VIEW='app'; TAB='unapplied';
+  DB.current=id; VIEW='app'; TAB='people';
   track('profile_step_completed',{ step:4 }); ONB_SEEN=-1;
   ONB=blankOnb();
   await save(); render();
@@ -7856,69 +7903,127 @@ const peopleImport = (source, contacts) => peopleRun('Adding your contacts…', 
   PEOPLE.err=`Added ${r.people} people at ${r.orgs} companies. Now find your ten.`;
 });
 // Paths first (server), then fit with the existing scorer, then the ten.
-const peopleFind = () => peopleRun('Finding who can get you in…', async()=>{
-  const p=P(), {candidates}=await hosted('paths_find',{});
-  if(!candidates.length) throw new Error('No company is hiring hard right now that we could find. Try again after tonight’s crawl.');
+async function findCore(place){
+  const p=P(), {candidates}=await hosted('paths_find',{ place });
+  if(!candidates.length) throw new Error(`No company hiring in ${place} that we could find yet. Try a nearby city, Remote, or again after tonight’s crawl.`);
   const judged=await judgeMany(candidates.map(c=>({ title:(c.stats&&c.stats.titles||[])[0]||'Open roles', company:c.company,
     location:((c.stats&&c.stats.cities)||[]).join(', '), description:[c.signal, 'Roles: '+((c.stats&&c.stats.titles)||[]).join('; ')].join('\n') })),
     candidateOf(p.profile, p.track), exemplarOf(p.profile));
   const fits=candidates.map((c,k)=>({ need_id:c.need_id, fit:(fitFromJudgment(judged[k])??0)/100 }));
   PEOPLE.leads=(await hosted('paths_leads',{ fits })).leads||[];
-});
-const leadWho = l => (l.task&&l.task.to) || null;
-function renderPeople(){
-  if(!cloudNow()) return `<p class="hint">Sign in to find people who can get you in.</p>`;
-  if(PEOPLE.leads===null && !PEOPLE.busy) setTimeout(peopleLoad);
-  const head=`<div class="btn-row" style="flex-wrap:wrap;margin-bottom:14px">
-      <button class="btn-go" id="pplFind" ${PEOPLE.busy?'disabled':''}>Find my ten</button>
-      <button class="btn-sm" id="pplLinkedIn" ${PEOPLE.busy?'disabled':''}>Add LinkedIn connections</button>
-      <label class="btn-sm" style="cursor:pointer">Add Google Contacts (.csv)<input type="file" id="pplGoogle" accept=".csv,text/csv" hidden></label>
-    </div>${PEOPLE.busy?`<p class="hint">${esc(PEOPLE.busy)}</p>`:''}${PEOPLE.err?`<p class="hint">${esc(PEOPLE.err)}</p>`:''}`;
-  const l=(PEOPLE.leads||[]).find(x=>x.id===PEOPLE.sel);
-  if(l) return head+peopleDossier(l);
-  const rows=(PEOPLE.leads||[]).map((l,i)=>{ const w=leadWho(l), t=l.task;
-    return rowCard({ acc: !t ? '' : t.status==='sent' ? 'awaiting' : 'go', rank:i+1,
-      title: esc(w ? w.name : `Someone at ${l.company}`),
-      sub: esc([w&&w.title, l.company, l.signal].filter(Boolean).join(' · ')),
-      facts:[['Fit', Math.round((l.fit||0)*100)], ['Path', l.cold?'cold':Math.round((l.path_strength||0)*100)]],
-      acts:`<button class="btn-sm" data-pplopen="${esc(l.id)}">${t&&t.status==='sent'?'Log what happened':'Open'}</button>` }); }).join('');
-  return head+(rows ? sectOf('', 'Ten people', 'The next person on the warmest path to a company hiring now, ranked by fit times how warm the path is.', PEOPLE.leads.length, rows)
-    : PEOPLE.leads ? `<p class="hint">No people yet. Add your contacts, then Find my ten.</p>` : '');
 }
-function peopleDossier(l){
-  const w=leadWho(l), t=l.task, d=PEOPLE.dossier[l.id], st=l.stats||{};
-  const hops=l.steps.map(s=>`${esc(s.person?s.person.name:'someone not yet known')} <span class="hint" style="margin:0">(${s.state})</span>`).join(' → ');
-  const research = d ? `<p>${esc(d.company)}</p><p>${esc(d.person)}</p><p>${esc(d.ties)}</p>
-      <p><b>Suggested channel: ${esc(CH_WORDS[d.channel]||d.channel)}.</b> ${esc(d.channel_reason)}</p>`
-    : `<button class="btn-sm" id="pplResearch" ${PEOPLE.busy?'disabled':''}>Research this (1 credit)</button>`;
-  const mail = w && w.emails && w.emails[0];
-  const write = !t ? `<p class="hint">Every step on this path is warm. Nothing to do here.</p>`
-    : t.status==='sent' ? `<h3>What happened?</h3>
-      <textarea id="pplTldr" rows="3" style="width:100%" placeholder="One or two lines, in your words."></textarea>
-      <div class="btn-row"><select id="pplOutcome"><option value="replied">They replied</option><option value="no_reply">No reply yet</option><option value="not_now">Not now</option></select>
-      <button class="btn-go" id="pplLog">Save</button></div>`
-    : `<h3>Your message${w?` to ${esc(w.name)}`:''}</h3>
-      <p class="hint">${esc(TASK_WORDS[t.kind]||'')} You write it; the app never does.</p>
-      <textarea id="pplBody" rows="7" style="width:100%">${esc(PEOPLE.draft[l.id]||'')}</textarea>
-      <p class="hint" id="pplRepeat" hidden>You have sent ${esc(w?w.name:'them')} these same words before. Save again anyway?</p>
-      <div class="btn-row"><button class="btn-sm" id="pplCopy">Copy</button>
-        ${mail?`<button class="btn-sm" id="pplMail">Open in email</button>`:''}
-        <button class="btn-go" id="pplSent">I sent it</button></div>`;
-  return `<div class="btn-row"><button class="btn-sm" id="pplBack">Back to the ten</button></div>
-    <h3 style="margin-top:14px">${esc(w?w.name:`Someone at ${l.company}`)}</h3>
-    <p class="hint">${esc([w&&w.title, l.company].filter(Boolean).join(' at '))}${l.agency?' · a recruitment agency':''}</p>
-    <p class="qco">${esc(l.signal)}${st.open_roles?` · ${st.open_roles} roles open`:''}${(st.titles||[]).length?` · ${esc(st.titles.join(', '))}`:''}</p>
-    <p>Path: you → ${hops}</p>
-    ${research}
-    ${l.messages.length?`<details class="fold"><summary>What you sent before (${l.messages.length})</summary>${l.messages.map(m=>`<p class="hint">${esc(m.sent_at.slice(0,10))}: ${esc(m.body)}</p>`).join('')}</details>`:''}
+const leadWho = l => (l.task&&l.task.to) || null;
+/* The story (2026-12-18): four screens and nothing else. 1 your info and where,
+   2 who to talk to there, 3 one company and your way in, 4 after you talk (the
+   same screen once the message is sent). With no people found, the list is
+   companies, each with the route in from the seeker's own contacts, cold only
+   when there is none. Drawn inside .story, whose colours (Sanzo Wada No. 284)
+   and fonts are fixed on the wrapper like .au-scene, not lifted onto :root. */
+const STORY_PLACES = ['Kolkata','Bengaluru','Mumbai','Delhi','Remote','Anywhere'];
+const stPath = l => `<div class="st-path"><span class="st-chip">You</span>${(l.steps||[]).map(s=>
+  `<i>→</i><span class="st-chip ${s.state==='warm'?'st-g':s.state==='weak'?'st-y':''}">${esc(s.person?s.person.name:'someone there')}</span>`).join('')}</div>`;
+const stIsPerson = l => !l.cold && !!leadWho(l);
+function storyWhere(p){
+  const prof=p.profile, conns=loadConns().length, place=prof.place||'';
+  const opts=[...new Set([prof.location, ...STORY_PLACES].filter(Boolean))].slice(0,6);
+  return `<p class="st-eb">Job Triage</p><h1 class="st-h">Who should you talk to?</h1>
+    <p class="st-sub">Tell us what you have done and where you want to work. We find the people and companies who need it.</p>
+    <div class="st-tile st-w"><p class="st-eb">Your info</p>
+      <p>${p.raw?'✓ CV read'+(prof.headline?`: ${esc(prof.headline)}`:''):'No CV yet. Add it on You.'}</p>
+      <p>${conns?`✓ LinkedIn: ${conns} connections`:'LinkedIn not added yet'}</p>
+      <div class="st-row"><button class="st-chip" id="stConns">${conns?'Add LinkedIn again':'Add your LinkedIn data'}</button>
+        <label class="st-chip">Add Google Contacts<input type="file" id="pplGoogle" accept=".csv,text/csv" hidden></label>
+        <input type="file" id="stConnFile" accept=".zip,.csv" hidden></div></div>
+    <h2 class="st-h2">Where do you want to work?</h2>
+    <input class="st-in" id="stPlace" value="${esc(place)}" placeholder="A city, or Remote" autocomplete="address-level2">
+    <div class="st-row">${opts.map(o=>`<button class="st-chip${o.toLowerCase()===place.toLowerCase()?' st-on':''}" data-stplace="${esc(o)}">${esc(o)}</button>`).join('')}</div>
+    <button class="st-go" id="stGo" ${PEOPLE.busy?'disabled':''}>Show me who to talk to</button>
+    <p class="st-fine">Nothing is ever sent for you. You write every message.</p>`;
+}
+function storyList(p){
+  const place=p.profile.place, all=PEOPLE.leads||[], f=PEOPLE.f||'all';
+  const ppl=all.filter(stIsPerson), cos=all.filter(l=>!stIsPerson(l));
+  const show=f==='people'?ppl:f==='co'?cos:all, [best,...rest]=show;
+  const tile=l=>`<button class="st-tile ${l.cold?'st-r':'st-w'}" data-pplopen="${esc(l.id)}">
+      <b class="st-co">${esc(l.company)}</b>
+      <span>${l.cold?'No one you know yet. Start cold.':esc(leadWho(l)?`${leadWho(l).name}${leadWho(l).title?', '+leadWho(l).title:''}`:'Through people you know')}</span>
+      <small>${esc(l.signal||'')}</small></button>`;
+  return `<p class="st-eb">${esc(place)} · <button class="st-link" id="stEdit">change</button></p><h1 class="st-h">Who to talk to</h1>
+    <div class="st-row">${[['all','All',all.length],['people','People',ppl.length],['co','Companies',cos.length]].map(([k,t,n])=>
+      `<button class="st-chip${f===k?' st-on':''}" data-stf="${k}">${t} ${n}</button>`).join('')}</div>
+    ${all.length&&!ppl.length?`<p class="st-sub">No people yet, so: companies, and your way in to each.</p>`:''}
+    ${!best?`<div class="st-tile st-w"><p>${PEOPLE.leads?`Nobody found in ${esc(place)} yet.`:''} Add your contacts above, then look.</p>
+      <button class="st-go" id="pplFind" ${PEOPLE.busy?'disabled':''}>Find who to talk to in ${esc(place)}</button></div>`
+    : `<div class="st-tile ${best.cold?'st-r':'st-g'} st-big"><p class="st-eb">Best way in</p><b class="st-co st-l">${esc(best.company)}</b>
+      <small>${esc(best.signal||'')}</small>${best.cold?'<p>No one you know yet. Start cold.</p>':stPath(best)}
+      <button class="st-pill" data-pplopen="${esc(best.id)}">Open</button></div>
+    <div class="st-grid"><div class="st-tile st-y"><b class="st-n">${cos.length+ppl.length}</b><span>companies hiring in ${esc(place)}</span></div>
+      <div class="st-tile st-w"><b class="st-n">${all.filter(l=>!l.cold).length}</b><span>routes through people you know</span></div>
+      ${rest.map(tile).join('')}</div>
+    <button class="st-chip" id="pplFind" ${PEOPLE.busy?'disabled':''}>Look again</button>`}`;
+}
+function storyOne(p, l){
+  const w=leadWho(l), t=l.task, d=PEOPLE.dossier[l.id], st=l.stats||{}, mail=w&&w.emails&&w.emails[0];
+  const why=[l.signal, st.open_roles?`${st.open_roles} roles open`:'', (st.titles||[]).slice(0,3).join(', ')].filter(Boolean).join(' · ');
+  const changed=PEOPLE.changed&&PEOPLE.changed[l.id];
+  const write = !t ? `<div class="st-tile st-g"><p>Every step on this route is warm. Nothing to do here.</p></div>`
+    : t.status==='sent' ? `<h2 class="st-h2">How did it go?</h2>
+      <div class="st-row">${[['replied','Replied'],['no_reply','No reply'],['not_now','Not now']].map(([v,lab],i)=>
+        `<label class="st-chip st-radio"><input type="radio" name="pplOutcome" value="${v}" ${i?'':'checked'}>${lab}</label>`).join('')}</div>
+      <h2 class="st-h2">In two lines, what did you learn?</h2>
+      <textarea class="st-in" id="pplTldr" rows="3" placeholder="In your words."></textarea>
+      <button class="st-go" id="pplLog" ${PEOPLE.busy?'disabled':''}>Save, back to the list</button>`
+    : `<h2 class="st-h2">Write it yourself</h2><p class="st-sub">In your own words. The app never writes it for you.</p>
+      <textarea class="st-in" id="pplBody" rows="6" placeholder="In your own words: who you are, why them, what you are asking for.">${esc(PEOPLE.draft[l.id]||'')}</textarea>
+      <p class="st-sub" id="pplRepeat" hidden>You have sent ${esc(w?w.name:'them')} these same words before. Save again anyway?</p>
+      <div class="st-row"><button class="st-chip" id="pplCopy">Copy</button>${mail?`<button class="st-chip" id="pplMail">Open in email</button>`:''}</div>
+      <button class="st-go" id="pplSent" ${PEOPLE.busy?'disabled':''}>I sent it</button>`;
+  return `<p class="st-eb"><button class="st-link" id="pplBack">‹ ${esc(p.profile.place||'Back')}</button></p>
+    <h1 class="st-h">${esc(l.company)}</h1><p class="st-sub">${esc(w?[w.name,w.title].filter(Boolean).join(', '):l.cold?'No one you know there yet':'')}${l.agency?' · a recruitment agency':''}</p>
+    ${changed?`<div class="st-tile st-ink"><p class="st-eb">What changed</p><p>${esc(changed)}</p></div>`:''}
+    <div class="st-tile st-y"><p class="st-eb">Why now</p><p>${esc(why||'Hiring now.')}</p>
+      ${d?`<p>${esc(d.company)}</p><p>${esc(d.person)}</p>`:`<button class="st-chip" id="pplResearch" ${PEOPLE.busy?'disabled':''}>Read up on them (1 credit)</button>`}</div>
+    <div class="st-tile st-w"><p class="st-eb">Your way in</p>${l.cold?'<p>No one you know yet. Write to them cold.</p>':stPath(l)}
+      ${t?`<p><b>Next: ${esc(TASK_WORDS[t.kind]||'')}</b>${d?` ${esc(CH_WORDS[d.channel]||'')}: ${esc(d.channel_reason)}`:''}</p>`:''}</div>
+    ${l.messages.length?`<details class="st-tile st-w"><summary>What you sent before (${l.messages.length})</summary>${l.messages.map(m=>`<p class="st-sub">${esc(m.sent_at.slice(0,10))}: ${esc(m.body)}</p>`).join('')}</details>`:''}
     ${write}`;
 }
+function renderPeople(){
+  if(!cloudNow()) return `<div class="story"><p class="st-sub">Sign in to find who to talk to.</p></div>`;
+  const p=P();
+  if(PEOPLE.leads===null && !PEOPLE.busy) setTimeout(peopleLoad);
+  const l=(PEOPLE.leads||[]).find(x=>x.id===PEOPLE.sel);
+  const body = !p.profile.place||PEOPLE.edit ? storyWhere(p) : l ? storyOne(p,l) : storyList(p);
+  return `<div class="story">${PEOPLE.busy?`<p class="st-note">${esc(PEOPLE.busy)}</p>`:''}${PEOPLE.err?`<p class="st-note">${esc(PEOPLE.err)}</p>`:''}${body}</div>`;
+}
+const peopleConns = () => loadConns().map(c=>({ name:c.n, org:c.c, title:c.p, linkedin:c.u, last_contact:c.m||null }));
+// Screen 1's button: save the place, send any new LinkedIn contacts up, then look.
+const storyGo = place => peopleRun(`Finding who can get you in, in ${place}…`, async()=>{
+  const p=P(), conns=peopleConns();
+  p.profile.place=place; PEOPLE.edit=false; PEOPLE.sel=null; await save();
+  if(conns.length && p.profile.paths_imported!==conns.length){
+    await hosted('paths_import',{ source:'linkedin', contacts:conns.slice(0,5000) });
+    p.profile.paths_imported=conns.length; await save(); }
+  await findCore(place);
+});
 function bindPeople(){
   const on=(id,ev,fn)=>{ const e=$('#'+id); if(e) e[ev]=fn; };
   document.querySelectorAll('[data-pplopen]').forEach(b=>b.onclick=()=>{ PEOPLE.sel=b.dataset.pplopen; PEOPLE.repeatOk=false; render(); window.scrollTo(0,0); });
+  document.querySelectorAll('[data-stplace]').forEach(b=>b.onclick=()=>{ $('#stPlace').value=b.dataset.stplace;
+    document.querySelectorAll('[data-stplace]').forEach(x=>x.classList.toggle('st-on',x===b)); });
+  document.querySelectorAll('[data-stf]').forEach(b=>b.onclick=()=>{ PEOPLE.f=b.dataset.stf; render(); });
+  on('stEdit','onclick',()=>{ PEOPLE.edit=true; render(); });
+  on('stGo','onclick',()=>{ const v=$('#stPlace').value.trim(); if(!v) return $('#stPlace').focus(); storyGo(v); });
   on('pplBack','onclick',()=>{ PEOPLE.sel=null; render(); });
-  on('pplFind','onclick',peopleFind);
-  on('pplLinkedIn','onclick',()=>peopleImport('linkedin', loadConns().map(c=>({ name:c.n, org:c.c, title:c.p, linkedin:c.u, last_contact:c.m||null }))));
+  on('pplFind','onclick',()=>peopleRun('Finding who can get you in…', ()=>findCore(P().profile.place)));
+  const cf=$('#stConnFile');
+  on('stConns','onclick',()=>cf.click());
+  if(cf) cf.onchange=e=>{ const file=e.target.files[0]; if(!file) return; cf.value='';
+    if(/\.zip$/i.test(file.name)) return archiveDialog(file).then(()=>render());
+    const r=new FileReader(); r.onload=()=>{ const list=parseConnections(String(r.result||''));
+      if(!list) return alert("That doesn't look like LinkedIn's Connections.csv: it needs the First Name and Company columns.");
+      if(!saveConns(list)) return alert('This browser would not store the file (private window, or storage blocked).');
+      render(); }; r.readAsText(file); };
   on('pplGoogle','onchange',async e=>{ const f=e.target.files[0]; if(!f) return;
     const {parseGoogleContactsCsv}=await pathsLib(); peopleImport('google', parseGoogleContactsCsv(await f.text())); });
   const l=(PEOPLE.leads||[]).find(x=>x.id===PEOPLE.sel); if(!l) return;
@@ -7935,7 +8040,12 @@ function bindPeople(){
       if(r.repeat){ PEOPLE.repeatOk=true; throw new Error('You sent them these same words before. Press I sent it again to save it anyway.'); }
       l.messages.push(r.message); l.task.status='sent'; delete PEOPLE.draft[l.id]; }); });
   on('pplLog','onclick',()=>{ const tldr=$('#pplTldr').value.trim(); if(!tldr) return alert('A line on what happened, first.');
-    const outcome=$('#pplOutcome').value; peopleRun('Saving…', async()=>{ put((await hosted('paths_log',{ task_id:l.task.id, tldr, outcome })).lead); }); });
+    const outcome=(document.querySelector('input[name=pplOutcome]:checked')||{}).value||'no_reply';
+    peopleRun('Saving…', async()=>{ const nl=(await hosted('paths_log',{ task_id:l.task.id, tldr, outcome })).lead; put(nl);
+      const who=leadWho(nl);
+      (PEOPLE.changed||={})[nl.id] = !nl.task ? 'Every step on this route is warm now.'
+        : `${outcome==='replied'?'That step is warm now. ':''}Next: ${TASK_WORDS[nl.task.kind]||'the next step'}${who?` (${who.name})`:''}`;
+      PEOPLE.sel=null; }); });
 }
 
 function renderYou(){
@@ -8194,9 +8304,9 @@ function renderApp(){
          and people to ask are one route. #viewCompanies stays, hidden, and
          opens To decide at that block. -->
     <button id="viewCompanies" hidden></button>
-    ${[['unapplied','viewDecide','list','To decide',`${unappliedCount} waiting · ${doneToday} of ${DAY_FLOOR} sent today`],
+    ${[['people','viewPeople','people','Who to talk to','people and companies where you want to work'],
+       ['unapplied','viewDecide','list','Job posts',`${unappliedCount} waiting · ${doneToday} of ${DAY_FLOOR} sent today`],
        ['applied','viewApplied','send','Applied',`${appliedCount} in play`],
-       ['people','viewPeople','people','People','ten people who can get you in'],
        ['you','viewYou','user','You','profile, CVs, analytics']].map(([t,id,icn,lab,sub])=>{
       const n = t==='unapplied'?unappliedCount : t==='applied'?appliedCount : 0;
       return `<button class="r-it r-view${TAB===t?' on':''}" id="${id}" data-tab="${t}" title="${lab}">
@@ -8358,7 +8468,7 @@ function renderApp(){
       </div>`;
         const fig = n.art && NEXT_ART[n.art] ? NEXT_ART[n.art]() : '';
         return fig ? `<div class="nextrow">${banner}<div class="next-art${n.art==='clear'?' wide':''}" aria-hidden="true">${fig}</div></div>` : banner; })()}
-      <h2 class="viewh">${TAB==='you'?(YOUSUB==='stats'?'Analytics':'You'):({companies:'Companies',unapplied:'To decide',applied:'Applied',dash:'Dashboard',people:'People'})[TAB]||''}</h2>
+      <h2 class="viewh">${TAB==='you'?(YOUSUB==='stats'?'Analytics':'You'):({companies:'Companies',unapplied:'Job posts',applied:'Applied',dash:'Dashboard',people:''})[TAB]||''}</h2>
       ${TAB!=='unapplied' ? '' : `<div class="decide${MAPON?' mapon':''}">
         <div class="dlist"><button class="shutter" id="mapToggle" aria-expanded="${MAPON}" aria-label="${MAPON?'Push the list up to close the map':'Pull the list down to see the map'}">
           <i></i><span>${ic('map')}${MAPON?'Push up to close the map':'Pull down for the map'}</span><small>${MAPON?'or tap here':'or tap here · zoom it to narrow this list'}</small></button>${searching()?waitScene(STOP?'Stopping \u2014 keeping what\u2019s found':'Searching the boards\u2026',SEARCH_TXT,'waitInfo'):''}${renderUnapplied()}</div>
@@ -10057,7 +10167,7 @@ function commands(){
     .forEach(v=>list.push({ g:'Go to', label:v[0], run:()=>{ TAB=v[1]; render(); } }));
   list.push({ g:'Go to', label:'Companies and people to approach', run:goApproach });
   list.push({ g:'Go to', label:'You', run:()=>{ TAB='you'; YOUSUB='me'; render(); } });
-  list.push({ g:'Go to', label:'People', run:()=>{ TAB='people'; render(); } });
+  list.push({ g:'Go to', label:'Who to talk to', run:()=>{ TAB='people'; render(); } });
   list.push({ g:'Go to', label:'Analytics (dashboard)', run:()=>{ TAB='you'; YOUSUB='stats'; render(); } });
   // The map is To decide's layer now; "Map" opens it there.
   list.push({ g:'Go to', label:'Map', run:()=>{ TAB='unapplied'; MAPON=true; SEL_JOB=null; render(); window.scrollTo(0,0); } });

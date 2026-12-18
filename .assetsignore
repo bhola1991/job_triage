@@ -38,3 +38,11 @@
 !/src/
 /src/*
 !/src/paths.mjs
+# The story screens' two fonts (2026-12-18): Latin subsets, self-hosted so no
+# font CDN sees a visitor. Named one by one, the licences included.
+!/fonts/
+/fonts/*
+!/fonts/mochiy-pop-one-latin.woff2
+!/fonts/space-grotesk-latin.woff2
+!/fonts/OFL-mochiy.txt
+!/fonts/OFL-space-grotesk.txt

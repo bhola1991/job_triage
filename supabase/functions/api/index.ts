@@ -17,7 +17,7 @@ import { JUDGE_EXEMPLAR_CAP, judge } from "../_shared/judge.ts";
 // unpdf wraps pdf.js for serverless runtimes and has no dependencies of its own.
 import { extractText, getDocumentProxy } from "npm:unpdf@1.8.1";
 // The rules a closing date must pass; the same rules as index.html's, tested side by side.
-import { FLOOR as PATHS_FLOOR, findPaths, isRepeatMessage, linkStrength, nextTask, rankLeads } from "../../../src/paths.mjs";
+import { FLOOR as PATHS_FLOOR, findPaths, isRepeatMessage, linkStrength, nextTask, placeMatch, rankLeads } from "../../../src/paths.mjs";
 import { closedOk as examClosedOk, dateOk as examDateOk, dateWindows as examWindows, daysTo as examDaysTo } from "../_shared/deadline.js";
 
 // Prices are server-side only; the browser sends just the pack id. paise: ₹1 = 100.
@@ -2085,18 +2085,32 @@ async function handle(req: Request): Promise<Response> {
       // these with judgeMany (the existing scorer, charged there) and sends the
       // fits to paths_leads.
       case "paths_find": {
+        // Only companies with roles in the place the seeker named (company_stats.cities);
+        // blank or "anywhere" keeps every one. Warm and cold alike.
+        const place = String(b.place || "").slice(0, 80);
         const { needs, paths } = await pathGraph(me, user);
-        const warm = paths.filter((p) => !p.cold).sort((x, y) => y.strength - x.strength).slice(0, PATHS_MAX_FITS);
-        const busy = ok(await me.from("company_stats").select("company_key").eq("is_agency", false).order("new_7d", { ascending: false }).limit(300)) as Any[];
-        const rank = new Map(busy.map((s, i) => [s.company_key, i]));
         const needBy = new Map(needs.map((n) => [n.id, n]));
-        const orgs = new Map((await allRows(() => me.from("organisation").select("id,company_key").in("company_key", busy.map((s) => s.company_key)).order("id"))).map((o) => [o.id, o.company_key]));
-        const cold = paths.filter((p) => p.cold && orgs.has(needBy.get(p.needId).org_id))
-          .sort((x, y) => (rank.get(orgs.get(needBy.get(x.needId).org_id)) ?? 1e9) - (rank.get(orgs.get(needBy.get(y.needId).org_id)) ?? 1e9))
+        const orgOf = (p: Any) => needBy.get(p.needId)?.org_id;
+        const keyOf = new Map<string, string>();
+        await chunked([...new Set(paths.filter((p) => !p.cold).map(orgOf).filter(Boolean))], 200, async (ids) => {
+          for (const o of ok(await me.from("organisation").select("id,company_key").in("id", ids)) as Any[]) keyOf.set(o.id, o.company_key);
+        });
+        const citiesOf = new Map<string, string[]>();
+        await chunked([...new Set(keyOf.values())], 200, async (keys) => {
+          for (const st of ok(await me.from("company_stats").select("company_key,cities").in("company_key", keys)) as Any[]) citiesOf.set(st.company_key, st.cities);
+        });
+        const warm = paths.filter((p) => !p.cold && placeMatch(citiesOf.get(keyOf.get(orgOf(p)) as string), place))
+          .sort((x, y) => y.strength - x.strength).slice(0, PATHS_MAX_FITS);
+        const busy = (ok(await me.from("company_stats").select("company_key,cities").eq("is_agency", false).order("new_7d", { ascending: false }).limit(2000)) as Any[])
+          .filter((st) => placeMatch(st.cities, place)).slice(0, 300);
+        const rank = new Map(busy.map((st, i) => [st.company_key, i]));
+        const orgs = new Map(busy.length ? (await allRows(() => me.from("organisation").select("id,company_key").in("company_key", busy.map((st) => st.company_key)).order("id"))).map((o) => [o.id, o.company_key]) : []);
+        const cold = paths.filter((p) => p.cold && orgs.has(orgOf(p)))
+          .sort((x, y) => (rank.get(orgs.get(orgOf(x))) ?? 1e9) - (rank.get(orgs.get(orgOf(y))) ?? 1e9))
           .slice(0, PATHS_MAX_FITS - warm.length);
         const pick = [...warm, ...cold];
         const info = await hydrateLeads(me, user, pick.map((p) => ({ id: p.needId, need_id: p.needId, fit: 0, path_strength: p.strength, cold: p.cold })));
-        return json({ candidates: info.map((x) => ({ need_id: x.need_id, company: x.company, signal: x.signal, stats: x.stats, path_strength: x.path_strength, cold: x.cold })) });
+        return json({ place, candidates: info.map((x) => ({ need_id: x.need_id, company: x.company, signal: x.signal, stats: x.stats, path_strength: x.path_strength, cold: x.cold })) });
       }
 
       // The fits back from the scorer: rank by fit x path strength, keep the top
