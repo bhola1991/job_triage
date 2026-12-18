@@ -2187,7 +2187,7 @@ function storyWhere(p){
       ${google?`<p>✓ Google Contacts: ${google} people</p>`:''}
       <div class="st-row"><label class="st-chip${p&&p.raw?'':' st-on'}">${p&&p.raw?'Replace CV':'Add your CV'}<input type="file" id="stCv" accept=".pdf,.txt,.md,text/plain,application/pdf" hidden></label>
         <button class="st-chip" id="stConns">${conns?'Add LinkedIn again':'Add your LinkedIn data'}</button>
-        ${google?'':`<label class="st-chip">Add Google Contacts<input type="file" id="pplGoogle" accept=".csv,text/csv" hidden></label>`}
+        <label class="st-chip">${google?'Add Google again':'Add Google Contacts'}<input type="file" id="pplGoogle" accept=".csv,text/csv" hidden></label>
         <input type="file" id="stConnFile" accept=".zip,.csv" hidden></div></div>
     <h2 class="st-h2">Where do you want to work?</h2>
     <input class="st-in" id="stPlace" value="${esc(place)}" placeholder="A city, or Remote" autocomplete="address-level2">
