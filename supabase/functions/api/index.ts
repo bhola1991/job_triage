@@ -2156,7 +2156,7 @@ Use only the facts below; do not invent facts. Reply with JSON only:
 {"company":"2-4 sentences: what this company appears to be hiring for and why now","person":"1-2 sentences: who the contact is relative to this hiring, or 'unknown'","ties":"1 sentence: how the seeker is connected (the hops), or 'no shared ties yet'","channel":"one of ${PATHS_CHANNELS.join("|")}","channel_reason":"one sentence on why that channel"}
 
 Facts: ${JSON.stringify(facts)}`;
-        const { text, s } = await llmText(user, prompt, "flash", 800);
+        const { text, s } = await llmText(user, prompt, "flash", 2000)   // 800 ran out on a real dossier (2026-12-18), refunded but failed;
         let d: Any = {};
         try { d = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); } catch { /* fall through to the deterministic parts */ }
         const s2 = (v: unknown) => String(v ?? "").slice(0, 800);
