@@ -7925,7 +7925,8 @@ const stPath = l => `<div class="st-path"><span class="st-chip">You</span>${(l.s
 const stIsPerson = l => !l.cold && !!leadWho(l);
 function storyWhere(p){
   const prof=p.profile, conns=loadConns().length, place=prof.place||'';
-  const opts=[...new Set([prof.location, ...STORY_PLACES].filter(Boolean))].slice(0,6);
+  const home=STORY_PLACES.some(x=>String(prof.location||'').toLowerCase().includes(x.toLowerCase())) ? '' : prof.location;
+  const opts=[...new Set([home, ...STORY_PLACES].filter(Boolean))].slice(0,6);
   return `<p class="st-eb">Job Triage</p><h1 class="st-h">Who should you talk to?</h1>
     <p class="st-sub">Tell us what you have done and where you want to work. We find the people and companies who need it.</p>
     <div class="st-tile st-w"><p class="st-eb">Your info</p>
@@ -7964,7 +7965,7 @@ function storyList(p){
 }
 function storyOne(p, l){
   const w=leadWho(l), t=l.task, d=PEOPLE.dossier[l.id], st=l.stats||{}, mail=w&&w.emails&&w.emails[0];
-  const why=[l.signal, st.open_roles?`${st.open_roles} roles open`:'', (st.titles||[]).slice(0,3).join(', ')].filter(Boolean).join(' · ');
+  const why=[l.signal, st.open_roles&&!/open role/.test(l.signal||'')?`${st.open_roles} roles open`:'', /posted more than once/.test(l.signal||'')?'':(st.titles||[]).slice(0,3).join(', ')].filter(Boolean).join(' · ');
   const changed=PEOPLE.changed&&PEOPLE.changed[l.id];
   const write = !t ? `<div class="st-tile st-g"><p>Every step on this route is warm. Nothing to do here.</p></div>`
     : t.status==='sent' ? `<h2 class="st-h2">How did it go?</h2>
