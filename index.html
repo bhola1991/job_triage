@@ -2141,7 +2141,7 @@ const TASK_WORDS = { engage:'Get noticed first: comment on or share something of
   soft_ask:'Ask a small question about the team or the work. No favour yet.',
   intro_ask:'Ask them to introduce you to the person beyond them.' };
 const ASK_WORDS = { referral:'Ask for a referral to the role', team_question:'Ask about the team and the work first', cold:'Write to them cold' };
-const RESEARCH_CREDITS = 12;   // three searches at 3 (COST.apifyQuery) and one pro read at 3
+const RESEARCH_CREDITS = 10;   // three searches at 3 (COST.apifyQuery) and one flash write-up at 1
 /* "Why them", "Why you" and the approach, from the lead's saved web research
    (paths_research_start + paths_dossier). Every role and fact carries its link
    and, when the source gave one, its date. */
@@ -2149,9 +2149,10 @@ const webUrl = u => /^https?:\/\//.test(String(u||'')) ? String(u) : '';
 const ageDays = d => d ? Math.floor((Date.now()-Date.parse(d))/864e5) : null;
 const inPlace = (pl, place) => !place || /^anywhere$/i.test(place) ? true
   : /^remote$/i.test(place) ? /remote|anywhere/i.test(pl||'') : String(pl||'').toLowerCase().includes(place.toLowerCase());
-function roleLine(r, place){
-  const n=ageDays(r.posted), u=webUrl(r.url);
-  const marks=[!inPlace(r.place,place)&&r.place?`not in ${place}`:'', n!==null&&n>=30?'30+ days old, may close soon':''].filter(Boolean);
+function roleLine(r, place, home){
+  const n=ageDays(r.posted), u=webUrl(r.url), city=String(home||'').split(',')[0].trim();
+  const away=r.place && city && !/remote/i.test(r.place) && !r.place.toLowerCase().includes(city.toLowerCase());
+  const marks=[!inPlace(r.place,place)&&r.place?`not in ${place}`:away?`you live in ${city}`:'', n!==null&&n>=30?'30+ days old, may close soon':''].filter(Boolean);
   return `<li>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(r.title)}</a>`:esc(r.title)}${r.place?` · ${esc(r.place)}`:''}
     ${r.posted?` · posted ${esc(r.posted)}${n!==null?` (${n} day${n===1?'':'s'} ago)`:''}`:''}${marks.length?` · <b>${esc(marks.join(', '))}</b>`:''}
     ${r.why?`<br><small>${esc(r.why)}</small>`:''}</li>`;
@@ -2164,7 +2165,7 @@ function researchTiles(l, place){
   const seen=new Set(), roles=[...R.postings, ...R.roles].filter(r=>{ const k=r.url||r.title; if(seen.has(k)) return false; seen.add(k); return true; });
   const fit=R.roles.find(r=>r.fits_you);
   return `<div class="st-tile st-y"><p class="st-eb">Why them</p>
-      ${roles.length?`<p><b>Open roles</b></p><ul class="st-list">${roles.map(r=>roleLine(r, place)).join('')}</ul>`:'<p>No open role found on their pages or in our data.</p>'}
+      ${roles.length?`<p><b>Open roles</b></p><ul class="st-list">${roles.map(r=>roleLine(r, place, P().profile.location)).join('')}</ul>`:'<p>No open role found on their pages or in our data.</p>'}
       ${R.news.length?`<p><b>What they are doing</b></p><ul class="st-list">${R.news.map(n=>`<li>${esc(n.fact)}${n.date?` · ${esc(n.date)}`:''} · <a href="${esc(webUrl(n.url))}" target="_blank" rel="noopener">source</a></li>`).join('')}</ul>`:''}
       <p class="st-fine">Researched ${esc(R.at)}. ${btn}</p></div>
     <div class="st-tile st-g"><p class="st-eb">Why you</p>
@@ -2359,7 +2360,8 @@ function bindPeople(){
       await new Promise(r=>setTimeout(r,3000));
     }
     PEOPLE.busy='Reading what we found…'; render();
-    put((await hosted('paths_dossier',{ lead_id:l.id, run_id:id, place, cv:String(p.raw||'').slice(0,6000) })).lead);
+    put((await hosted('paths_dossier',{ lead_id:l.id, run_id:id, place, cv:String(p.raw||'').slice(0,6000),
+      home:[p.profile.location, p.profile.country].filter(Boolean).join(', '), relocate:limitsOf(p.profile).relocate })).lead);
     delete PEOPLE.run[l.id];
   }));
   on('pplBody','oninput',async()=>{ PEOPLE.draft[l.id]=body(); const {isRepeatMessage}=await pathsLib();

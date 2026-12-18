@@ -2148,7 +2148,7 @@ async function handle(req: Request): Promise<Response> {
       /* Web research, step 2 of 2: what the searches found, the best pages read,
          our own postings for the company and the people the seeker knows there,
          turned into why them (dated, linked), why you (a role that fits, or one
-         to pitch) and an approach. One pro call; cleanResearch keeps only what
+         to pitch) and an approach. One flash call; cleanResearch keeps only what
          traces to a link we saw. Saved on the lead, so reopening is free. If this
          step fails, the searches stay paid and can be read again with the same run. */
       case "paths_dossier": {
@@ -2164,7 +2164,7 @@ async function handle(req: Request): Promise<Response> {
           .filter((x: Any) => safeUrl(x.url)).slice(0, 30);
         // The pages worth reading, read in parallel; a page that will not load is left out.
         const pages = (await Promise.all(pickPages(serp, 4).map((u: string) => pageText(u).catch(() => null))))
-          .filter(Boolean).map((pg: Any) => ({ url: pg.url, text: pg.text.slice(0, 5000) }));
+          .filter(Boolean).map((pg: Any) => ({ url: pg.url, text: pg.text.slice(0, 3000) }));
         // Our own postings for the company, with their dates and links: listed as they are.
         const postings = lead.company_key
           ? (ok(await me.rpc("company_postings", { p_key: lead.company_key, p_limit: 5 })) as Any[]).filter((x) => x.url) : [];
@@ -2175,9 +2175,9 @@ async function handle(req: Request): Promise<Response> {
         const contacts = ppl.slice(0, 12).map((x) => { const t = ties.find((k) => k.to_person === x.id);
           return { id: x.id, name: x.name, title: x.handles?.title || "", source: t?.kind || "", last_contact: t?.last_contact ? String(t.last_contact).slice(0, 10) : "",
             linkedin: x.handles?.linkedin || "", email: (x.handles?.emails || [])[0] || "" }; });
-        const place = cut(b.place, 80), cv = cut(b.cv, 6000);
+        const place = cut(b.place, 80), cv = cut(b.cv, 6000), home = cut(b.home, 120), relocate = b.relocate === true;
         const facts = {
-          company: lead.company, agency: lead.agency, seeker_place: place || "anywhere", today: new Date().toISOString().slice(0, 10),
+          company: lead.company, agency: lead.agency, seeker_place: place || "anywhere", seeker_lives_in: home || "unknown", seeker_will_relocate: relocate, today: new Date().toISOString().slice(0, 10),
           our_postings: postings, search_results: serp, pages,
           contacts: contacts.map((c, k) => ({ ref: k, title: c.title || "unknown", wrote_last: c.last_contact || "never", has_email: !!c.email, has_linkedin: !!c.linkedin })),
         };
@@ -2187,7 +2187,8 @@ RULE: return research only. Do NOT write, draft, outline or suggest any message,
 
 Use only the facts below and the seeker's CV; never invent a role, a date, a link or a fact. Every role and news item must carry a url copied exactly from our_postings, search_results or pages. Dates are YYYY-MM-DD and only when the source states one; otherwise "". Write plain sentences to the seeker in the second person ("you"): never name a field, a key or a null, and leave out what the sources do not say.
 
-Decide: if an open role fits the seeker's CV and place, verdict "apply" and say why, quoting the posting. If none fits (wrong function, wrong place, none open), verdict "pitch": name the role they could pitch, justified by what the sources show the company doing (a launch, a market, a team they keep hiring for) set against the CV.
+Where the seeker can work comes first. A role fits only if it is remote, or in or near where the seeker lives, or the seeker will relocate. "anywhere" as a place means the seeker has not narrowed the search; it does NOT mean they will move. A role in another city or country is not a fit for someone who will not relocate, however good the skills match: mark it fits_you false and say so in its why. If they would relocate, say what it takes (a visa, a local language) in the why.
+Decide: if an open role fits the seeker's CV and where they can work, verdict "apply" and say why, quoting the posting. If none fits (wrong function, wrong place, none open), verdict "pitch": name the role they could pitch FROM WHERE THEY LIVE (or remotely), justified by what the sources show the company doing there or online (an office, a market, a language, a team they keep hiring for) set against the CV. Answer "why would they need this person, there" plainly; if the sources give no reason the company needs anyone where the seeker lives, say that.
 For the approach, pick the contact (by ref) closest to that role: "referral" if they are in the same function as an open role that fits, otherwise "team_question". If there are no contacts, ask is "cold" and who_to_find names the role and level of the person to look for (a role, never a name).
 
 Reply with JSON only:
@@ -2197,12 +2198,20 @@ Seeker's CV:
 ${cv || "(not given)"}
 
 Facts: ${JSON.stringify(facts)}`;
-        const { text, s } = await llmText(user, prompt, "pro", 8000);
+        /* flash, not pro: pro reasoned through the place rule past its whole token
+           ceiling (2026-12-18) and, with the page reads, past the function's wall clock. */
+        let out: Any;
+        try { out = await llmText(user, prompt, "flash", 6000); }
+        catch (e) {
+          if (e instanceof Http) throw new Http(e.status, "The write-up did not finish, so it cost nothing. Press Research again: the searches are paid for and will be read again, not repeated.");
+          throw e;
+        }
+        const { text, s } = out;
         let d: Any = {};
         try { d = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); } catch { /* cleanResearch keeps what can be traced */ }
         const urls = new Set<string>([...postings.map((x) => x.url), ...serp.map((x: Any) => x.url), ...pages.map((x: Any) => x.url)]);
         const research = { at: facts.today, place, postings: postings.map((x) => ({ title: x.title, place: x.location || "", posted: x.posted || "", url: x.url })),
-          contacts, ...cleanResearch(d, { urls, contacts: contacts.length }) };
+          contacts, ...cleanResearch(d, { urls, contacts: contacts.length, home, relocate }) };
         ok(await me.from("lead").update({ research }).eq("id", lead.id));
         return json({ lead: { ...lead, research }, ...wallet(s) });
       }

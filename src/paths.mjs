@@ -203,19 +203,25 @@ const cap = (v, n) => String(v ?? '').trim().slice(0, n);
 /* What the model said, kept only where it can be traced: a role or a news item
    whose link is not one we searched or read is dropped, a date that is not a
    date becomes none, and the contact it picks must be one we gave it. */
-export function cleanResearch(d, { urls, contacts = 0 }) {
+/* And where the seeker can work is a rule, not a hint: for someone who will
+   not relocate, a role that is neither remote nor in their city is not a fit,
+   whatever the model thought, and "apply" to it becomes "pitch". */
+export function cleanResearch(d, { urls, contacts = 0, home = '', relocate = true }) {
   d = d && typeof d === 'object' ? d : {};
   const traced = (x) => x && urls.has(String(x.url || ''));
   const date = (v) => (DATE.test(String(v || '')) ? String(v) : '');
   const roles = (Array.isArray(d.roles) ? d.roles : []).filter(traced).slice(0, 5)
     .map((r) => ({ title: cap(r.title, 120), place: cap(r.place, 80), posted: date(r.posted), url: String(r.url), fits_you: r.fits_you === true, why: cap(r.why, 300) }));
+  const city = String(home).split(',')[0].trim().toLowerCase();
+  const reachable = (pl) => relocate || !pl || /remote|anywhere/i.test(pl) || (city && pl.toLowerCase().includes(city));
+  for (const r of roles) if (r.fits_you && !reachable(r.place)) { r.fits_you = false; r.why = cap(`In ${r.place}, and you are not moving. ${r.why}`, 300); }
   const news = (Array.isArray(d.news) ? d.news : []).filter(traced).slice(0, 4)
     .map((n) => ({ fact: cap(n.fact, 300), date: date(n.date), url: String(n.url) })).filter((n) => n.fact);
   const a = d.approach && typeof d.approach === 'object' ? d.approach : {};
   const ref = Number.isInteger(a.contact_ref) && a.contact_ref >= 0 && a.contact_ref < contacts ? a.contact_ref : null;
   return {
     roles, news,
-    verdict: d.verdict === 'apply' ? 'apply' : 'pitch',
+    verdict: d.verdict === 'apply' && roles.some((r) => r.fits_you) ? 'apply' : 'pitch',
     why_you: cap(d.why_you, 600), pitch_role: cap(d.pitch_role, 120), pitch_why: cap(d.pitch_why, 600),
     approach: { contact_ref: ref, ask: ref === null ? 'cold' : ['referral', 'team_question'].includes(a.ask) ? a.ask : 'team_question', why: cap(a.why, 400) },
     who_to_find: cap(d.who_to_find, 300),

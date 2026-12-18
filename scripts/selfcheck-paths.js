@@ -160,6 +160,12 @@ const ago = (d) => new Date(NOW - d * DAY).toISOString();
   ok(R.approach.contact_ref === null && R.approach.ask === 'cold', 'research: a contact we did not give it cannot be picked');
   ok(P.cleanResearch({}, { urls }).verdict === 'pitch', 'research: no verdict means suggest a role to pitch');
 
+  const far = P.cleanResearch({ verdict: 'apply', roles: [{ title: 'Content Lead', place: 'Jakarta', url: 'https://jobs.lever.co/x/1', fits_you: true }] },
+    { urls, home: 'Kolkata, West Bengal, India', relocate: false });
+  ok(far.verdict === 'pitch' && far.roles[0].fits_you === false, 'research: a Jakarta role is not a fit for someone in Kolkata who will not move');
+  const remoteR = P.cleanResearch({ verdict: 'apply', roles: [{ title: 'Content Lead', place: 'Remote', url: 'https://jobs.lever.co/x/1', fits_you: true }] },
+    { urls, home: 'Kolkata, India', relocate: false });
+  ok(remoteR.verdict === 'apply', 'research: a remote role still fits');
   console.log(bad ? `${bad} FAILED` : 'ALL PASS');
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
